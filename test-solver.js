@@ -55,15 +55,16 @@ function makeBoard(cellsSpec, w, h) {
   return cells;
 }
 
-function makeDocument(cells, faceClass) {
+function makeDocument(cells, faceClass, minesDigits) {
   const byId = {};
   const face = new FakeEl('div');
   face.className = faceClass || 'top-area-face zoomable hd_top-area-face-unpressed';
   byId['top_area_face'] = face;
-  // đồng hồ mìn 099 (đủ để gameStatus không báo thắng oan)
+  // đồng hồ mìn (mặc định 099, test có thể truyền số khác, vd [0,0,2] = 2 mìn)
+  const digits = minesDigits || [0, 9, 9];
   ['top_area_mines_100', 'top_area_mines_10', 'top_area_mines_1'].forEach((id, i) => {
     const el = new FakeEl('div');
-    el.className = 'top-area-num pull-left zoomable hd_top-area-num' + [0, 9, 9][i];
+    el.className = 'top-area-num pull-left zoomable hd_top-area-num' + digits[i];
     byId[id] = el;
   });
   const head = new FakeEl('head');
@@ -78,8 +79,8 @@ function makeDocument(cells, faceClass) {
 }
 
 // Stub toàn cục rồi eval file solver
-function loadSolver(cells, faceClass) {
-  global.document = makeDocument(cells, faceClass);
+function loadSolver(cells, faceClass, minesDigits) {
+  global.document = makeDocument(cells, faceClass, minesDigits);
   global.MouseEvent = class { constructor(type, opts) { this.type = type; this.button = opts.button; } };
   global.setInterval = () => 1;
   global.clearInterval = () => {};
@@ -121,41 +122,66 @@ console.log('TEST 2: số 3, còn đúng 3 ô đóng -> cắm cờ cả 3');
   assert(step.open.length === 0, 'không mở thêm ô');
 }
 
-/* ---------- TEST 3: suy luận tập con ----------
-   Bàn 5x2, mìn thật ở (0,1) và (2,1) — số đã tính đúng theo layout này:
-   (0,0)=1, (1,0)=2, (2,0)=1, còn lại đóng.
-   Ràng buộc A từ (0,0): 1 mìn trong {(0,1),(1,1)}.
-   Ràng buộc B từ (1,0): 2 mìn trong {(0,1),(1,1),(2,1)}.
-   A ⊂ B, chênh lệch (2,1) chứa 2-1=1 mìn, chỉ có 1 ô -> (2,1) là mìn.
-   Luật thường không suy ra được (A: 1/2, B: 2/3), chỉ có tập con mới ra. */
-console.log('TEST 3: suy luận tập con -> (2,1) là mìn');
+/* Tạo board từ layout mìn thật: số của ô mở được tính đúng theo mìn xung quanh,
+   đảm bảo board nhất quán (tránh test sai do tự nghĩ số). */
+function makeBoardFromMines(w, h, mines, openList) {
+  const mineSet = new Set(mines);
+  function numAt(x, y) {
+    let n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      if (mineSet.has((x + dx) + ',' + (y + dy))) n++;
+    }
+    return n;
+  }
+  const spec = {};
+  openList.forEach(k => {
+    const [x, y] = k.split(',').map(Number);
+    spec[k] = 'hd_opened hd_type' + numAt(x, y);
+  });
+  return makeBoard(spec, w, h);
+}
+
+/* ---------- TEST 3: liệt kê toàn bộ cách đặt mìn (v1 bó tay) ----------
+   Bàn 6x5, mìn thật ở (1,1),(2,1). Mở: (2,2)=2, (3,2)=1, (1,2)=2 và 4 ô 0.
+   Ràng buộc chính: A={(1,1),(2,1),(3,1)} 2 mìn; B={(2,1),(3,1),(4,1),(4,2)} 1 mìn;
+   F={(0,1),(1,1),(2,1)} 2 mìn. Không ràng buộc nào là tập con của nhau,
+   luật thường không suy ra gì. Liệt kê hết chỉ có 2 cách đặt, trong cả 2:
+   (1,1) luôn là mìn, (4,1),(4,2) luôn an toàn, còn (2,1),(3,1),(0,1) là 50/50. */
+console.log('TEST 3: liệt kê toàn bộ -> (1,1) là mìn, (4,1)/(4,2) an toàn');
 {
-  const cells = makeBoard({
-    '0,0': 'hd_opened hd_type1', '1,0': 'hd_opened hd_type2', '2,0': 'hd_opened hd_type1',
-  }, 5, 2);
+  const cells = makeBoardFromMines(6, 5, ['1,1', '2,1'],
+    ['2,2', '3,2', '1,2', '1,3', '2,3', '3,3', '4,3']);
   const S = loadSolver(cells);
   const board = S.readBoard();
   const step = S.solveStep(board);
   const flagged = step.flag.map(c => c.x + ',' + c.y);
-  assert(flagged.includes('2,1'), 'cắm cờ (2,1), thực tế: [' + flagged.join(',') + ']');
+  const opened = step.open.map(c => c.x + ',' + c.y);
+  assert(flagged.includes('1,1'), 'cắm cờ (1,1), thực tế: [' + flagged.join(',') + ']');
+  assert(flagged.length === 1, 'chỉ cắm đúng 1 cờ (nhận ' + flagged.length + ')');
+  assert(opened.includes('4,1') && opened.includes('4,2'), 'mở (4,1),(4,2) an toàn');
+  assert(!opened.includes('2,1') && !opened.includes('3,1') && !opened.includes('0,1'), 'không mở bừa ô 50/50');
 }
 
-/* ---------- TEST 4: đoán mò chọn ô xác suất thấp nhất ----------
-   Bàn 3x3: (0,0) số 1 kề 3 ô đóng (xác suất 1/3), (2,2) số 1 kề 3 ô đóng,
-   nhưng ô (1,1) kề cả 2 số -> xác suất min(1/3,1/3)=1/3... làm khác biệt:
-   (0,0)=1 kề {(0,1),(1,0),(1,1)}; (2,0)=2 kề {(1,0),(1,1),(2,1)} -> (1,0),(1,1) p=min(1/3,2/3)=1/3,
-   (0,1) p=1/3, (2,1) p=2/3. Guess phải tránh (2,1). */
-console.log('TEST 4: đoán mò tránh ô xác suất cao');
+/* ---------- TEST 4: liệt kê -> mở ô an toàn, cắm cờ ô mìn, đoán 50/50 ----------
+   Bàn 3x3: (0,0)=1, (2,0)=2. Liệt kê chỉ có 2 cách đặt:
+   (0,1) an toàn 100% -> mở; (2,1) là mìn 100% -> cắm cờ;
+   (1,0) và (1,1) mỗi ô 50% -> đoán 1 trong 2, không bao giờ đoán (2,1). */
+console.log('TEST 4: liệt kê -> mở (0,1), cắm cờ (2,1), đoán 50/50');
 {
   const cells = makeBoard({ '0,0': 'hd_opened hd_type1', '2,0': 'hd_opened hd_type2' }, 3, 3);
   const S = loadSolver(cells);
   const board = S.readBoard();
+  const step = S.solveStep(board);
+  assert(step.open.map(c => c.x + ',' + c.y).includes('0,1'), 'mở (0,1) an toàn 100%');
+  assert(step.flag.map(c => c.x + ',' + c.y).includes('2,1'), 'cắm cờ (2,1) là mìn 100%');
   const seen = {};
   for (let i = 0; i < 50; i++) {
     const g = S.guessCell(board);
     seen[g.x + ',' + g.y] = (seen[g.x + ',' + g.y] || 0) + 1;
   }
-  assert(!seen['2,1'], 'không bao giờ đoán (2,1) p=2/3; đã đoán: ' + JSON.stringify(seen));
+  assert(!seen['2,1'], 'không bao giờ đoán (2,1); đã đoán: ' + JSON.stringify(seen));
+  assert(seen['1,0'] || seen['1,1'], 'chỉ đoán trong 2 ô 50/50');
 }
 
 /* ---------- TEST 5: ván mới toàn ô đóng -> đoán ngẫu nhiên 1 ô ---------- */
@@ -186,6 +212,39 @@ console.log('TEST 7: mặt chết / ô mìn -> lost');
   const S = loadSolver(cells, 'top-area-face zoomable hd_top-area-face-dead');
   const board = S.readBoard();
   assert(S.gameStatus(board) === 'lost', 'status = lost');
+}
+
+/* ---------- TEST 8: xác suất chính xác 50/50 ----------
+   Bàn 2x3: mở (0,0)=1 và (0,1)=1. (0,2),(1,2) an toàn 100% -> mở.
+   Còn lại 1 mìn trong {(1,0),(1,1)} -> mỗi ô đúng 50%, đoán 1 trong 2. */
+console.log('TEST 8: xác suất chính xác 50/50');
+{
+  const cells = makeBoard({ '0,0': 'hd_opened hd_type1', '0,1': 'hd_opened hd_type1' }, 2, 3);
+  const S = loadSolver(cells);
+  const board = S.readBoard();
+  const a = S.analyzeBoard(board);
+  assert(a.open.map(c => c.x + ',' + c.y).includes('0,2'), 'mở (0,2) an toàn 100%');
+  assert(a.open.map(c => c.x + ',' + c.y).includes('1,2'), 'mở (1,2) an toàn 100%');
+  assert(a.probMap.get('1,0') === 0.5, 'xác suất (1,0) = 0.5, nhận ' + a.probMap.get('1,0'));
+  assert(a.probMap.get('1,1') === 0.5, 'xác suất (1,1) = 0.5, nhận ' + a.probMap.get('1,1'));
+  const g = S.guessCell(board);
+  assert(g.x + ',' + g.y === '1,0' || g.x + ',' + g.y === '1,1', 'đoán 1 trong 2 ô 50/50, nhận ' + g.x + ',' + g.y);
+}
+
+/* ---------- TEST 9: đoán vùng mới khi an toàn hơn biên 50/50 ----------
+   Bàn 10x3, chỉ mở (0,0)=1 và (0,1)=1 (như TEST 8), còn 2 mìn trên bàn
+   (đồng hồ mìn = 002): 1 mìn trong cặp 50/50 ở biên, 1 mìn ở vùng mới.
+   Xác suất vùng mới = (2-1)/24 ≈ 4% < 50% -> phải đoán ở vùng mới, không đoán biên. */
+console.log('TEST 9: đoán vùng mới (4%) thay vì biên 50/50');
+{
+  const cells = makeBoard({ '0,0': 'hd_opened hd_type1', '0,1': 'hd_opened hd_type1' }, 10, 3);
+  const S = loadSolver(cells, undefined, [0, 0, 2]);
+  const board = S.readBoard();
+  const g = S.guessCell(board);
+  const frontier = ['1,0', '1,1', '0,2', '1,2'];
+  assert(!frontier.includes(g.x + ',' + g.y), 'đoán ở vùng mới, không phải biên; nhận ' + g.x + ',' + g.y);
+  const a = S.analyzeBoard(board);
+  assert(a.bestProb < 0.1, 'xác suất đoán < 10%, nhận ' + a.bestProb);
 }
 
 console.log(`\nKẾT QUẢ: ${passed} pass, ${failed} fail`);
