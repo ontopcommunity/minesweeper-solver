@@ -194,15 +194,27 @@ console.log('TEST 5: ván mới -> guess trả về 1 ô đóng');
   assert(g && g.state === 'closed', 'guess là ô đóng');
 }
 
-/* ---------- TEST 6: tick() thực thi click + flag thật lên DOM giả ---------- */
-console.log('TEST 6: tick() mở ô an toàn qua dispatchEvent');
+/* ---------- TEST 6: tick() 1 nước/tick, chờ bàn đổi mới bấm tiếp ----------
+   Mô phỏng game: sau mỗi tick, ô nào vừa nhận click thì mở ra (type0).
+   Solver phải mở hết 7 ô, mỗi tick đúng 1 ô, không bấm ồ ạt 1 lúc. */
+console.log('TEST 6: tick() 1 nước/tick, mở dần 7 ô an toàn');
 {
   const cells = makeBoard({ '1,1': 'hd_opened hd_type1', '0,0': 'hd_flag' }, 3, 3);
   const S = loadSolver(cells);
-  S.tick();
+  let opened = 0;
+  for (let i = 0; i < 20 && opened < 7; i++) {
+    S.tick();
+    cells.forEach(c => {
+      if (c.events.length > 0 && c.className.indexOf('hd_opened') === -1) {
+        c.className = 'cell size34 hd_opened hd_type0'; // game mở ô
+        opened++;
+      }
+    });
+  }
   const clicked = cells.filter(c => c.events.length > 0);
   assert(clicked.length === 7, '7 ô nhận event click (nhận ' + clicked.length + ')');
   assert(clicked.every(c => c.events.includes('mousedown:0')), 'toàn bộ là click trái');
+  assert(opened === 7, 'game đã mở hết 7 ô (nhận ' + opened + ')');
 }
 
 /* ---------- TEST 7: thua khi dính mìn -> gameStatus lost ---------- */
@@ -245,6 +257,61 @@ console.log('TEST 9: đoán vùng mới (4%) thay vì biên 50/50');
   assert(!frontier.includes(g.x + ',' + g.y), 'đoán ở vùng mới, không phải biên; nhận ' + g.x + ',' + g.y);
   const a = S.analyzeBoard(board);
   assert(a.bestProb < 0.1, 'xác suất đoán < 10%, nhận ' + a.bestProb);
+}
+
+/* ---------- TEST 10: cụm biên lớn -> dùng ước lượng, không liệt kê tới đơ ----------
+   Bàn expert 30x16, mở vùng giữa 10x6 như sau cú bấm đầu. Biên là 1 vành
+   lớn, liệt kê toàn bộ sẽ rất lâu -> solver phải trả về nhanh bằng ước lượng. */
+console.log('TEST 10: bàn expert, phân tích phải xong nhanh (<500ms)');
+{
+  const W = 30, H = 16;
+  const mineSet = new Set();
+  let seed = 999;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  while (mineSet.size < 99) {
+    const x = Math.floor(rnd() * W), y = Math.floor(rnd() * H);
+    if (x >= 10 && x <= 19 && y >= 5 && y <= 10) continue;
+    mineSet.add(x + ',' + y);
+  }
+  const numAt = (x, y) => {
+    let n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      if (mineSet.has((x + dx) + ',' + (y + dy))) n++;
+    }
+    return n;
+  };
+  const spec = {};
+  for (let y = 5; y <= 10; y++) for (let x = 10; x <= 19; x++) {
+    spec[x + ',' + y] = 'hd_opened hd_type' + numAt(x, y);
+  }
+  const cells = makeBoard(spec, W, H);
+  const S = loadSolver(cells);
+  const board = S.readBoard();
+  const t0 = Date.now();
+  const a = S.analyzeBoard(board);
+  const dt = Date.now() - t0;
+  assert(dt < 500, 'phân tích xong trong ' + dt + 'ms (<500ms)');
+  assert(a && Array.isArray(a.open) && Array.isArray(a.flag), 'trả về kết quả phân tích');
+}
+
+/* ---------- TEST 11: bấm xong mà bàn chưa đổi -> tick sau chờ, không bấm lại ----------
+   Đây là lỗi gây đơ/kẹt ở v2.0: game chưa kịp cập nhật DOM mà solver đã
+   bấm lại ô cũ (thành chord) hoặc cắm cờ lại ô đã cắm (thành gỡ cờ). */
+console.log('TEST 11: chờ bàn đổi, không bấm lại ô cũ');
+{
+  const cells = makeBoard({ '1,1': 'hd_opened hd_type1', '0,0': 'hd_flag' }, 3, 3);
+  const S = loadSolver(cells);
+  S.tick(); // bấm 1 ô
+  const clickedAfter1 = cells.filter(c => c.events.length > 0).length;
+  assert(clickedAfter1 === 1, 'tick 1 bấm đúng 1 ô (nhận ' + clickedAfter1 + ')');
+  S.tick(); // bàn chưa đổi (game chưa cập nhật) -> phải chờ, không bấm thêm
+  const clickedAfter2 = cells.filter(c => c.events.length > 0).length;
+  assert(clickedAfter2 === 1, 'tick 2 chờ, không bấm thêm (nhận ' + clickedAfter2 + ')');
+  cells.forEach(c => { if (c.events.length > 0) c.className = 'cell size34 hd_opened hd_type0'; });
+  S.tick(); // bàn đã đổi -> bấm tiếp ô thứ 2
+  const clickedAfter3 = cells.filter(c => c.events.length > 0).length;
+  assert(clickedAfter3 === 2, 'tick 3 bấm tiếp ô thứ 2 (nhận ' + clickedAfter3 + ')');
 }
 
 console.log(`\nKẾT QUẢ: ${passed} pass, ${failed} fail`);
