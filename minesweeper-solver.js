@@ -1,5 +1,5 @@
 /* ============================================================================
- * MINESWEEPER AUTO-SOLVER v2.1 — chơi như pro, chạy trong DevTools Console
+ * MINESWEEPER AUTO-SOLVER v2.2 — chơi như pro, chạy trong DevTools Console
  *
  * Cách dùng:
  *   1. Mở trang chơi dò mìn (minesweeper.online).
@@ -12,25 +12,29 @@
  *   - Với MỖI ô số đã mở: đếm ô chưa bấm xung quanh, trừ số cờ đã cắm
  *     -> còn bao nhiêu mìn trong đúng nhóm ô đó. Đây là 1 ràng buộc.
  *   - Ghép mọi ràng buộc kề nhau lại, LIỆT KÊ MỌI CÁCH ĐẶT MÌN hợp lệ
- *     (backtracking có cắt tỉa) trên từng cụm biên liên thông:
+ *     (backtracking có cắt tỉa) trên từng cụm biên liên thông, tối đa
+ *     60 ô/cụm, ngân sách 1s:
  *       + ô nào an toàn trong 100% cách đặt -> mở (kể cả pattern 1-2-1,
  *         1-2-2-1... mà luật thường không giải được);
  *       + ô nào là mìn trong 100% cách đặt -> cắm cờ;
  *       + còn lại tính XÁC SUẤT CHÍNH XÁC từng ô = số cách đặt mà ô đó
  *         là mìn / tổng số cách đặt.
- *   - Chỉ đoán khi KHÔNG CÒN nước đi suy luận nào. Đoán cũng không bừa:
- *     chọn ô có xác suất dính mìn THẤP NHẤT trên biên; chỉ đoán ở vùng
- *     chưa động tới khi vùng đó an toàn GẤP ĐÔI biên (đoán vùng mới hoài
- *     mà không giải biên thì chết mòn — v2.0 mắc lỗi này). Hòa xác suất
- *     thì ưu tiên ô mở được vùng to.
+ *   - Chỉ đoán khi KHÔNG CÒN nước đi suy luận nào. Đoán thì chọn ô trên
+ *     biên có xác suất dính thấp nhất (trong nhóm chênh nhau <= 5% thì
+ *     ưu tiên ô mở được vùng to nhất); chỉ đoán ở vùng chưa động tới
+ *     khi vùng đó an toàn GẤP ĐÔI biên.
  *   - Ván mới (chưa mở ô nào): bấm ngay giữa bàn để mở vùng to nhất.
  *   - Tự dừng khi thắng/thua.
  *
- * Chống đơ (v2.1): MỖI TICK CHỈ 1 NƯỚC ĐI — bấm xong chờ game cập nhật
- * bàn rồi mới tính nước tiếp (không bấm cả loạt theo ảnh bàn cũ, không
- * bấm lại ô game chưa kịp mở). Liệt kê có NGÂN SÁCH THỜI GIAN 30ms:
- * cụm nào liệt kê quá lâu thì bỏ, dùng ước lượng cục bộ thay vì treo
- * cả trang. Lỗi bất ngờ trong 1 tick thì dừng an toàn, không kẹt vòng lặp.
+ * Chắc chắn đã bấm (v2.2 — không cần mở nhanh, mỗi nước tối đa 5s):
+ *   - Nhịp chậm 300ms/tick, mỗi tick chỉ 1 nước đi.
+ *   - Bấm xong XÁC MINH: đọc lại đúng ô vừa bấm, xem trạng thái của nó
+ *     đã đổi như mong muốn chưa (mở -> đã mở, cờ -> đã cắm). Chưa đổi
+ *     thì chờ rồi BẤM LẠI, tối đa 5 lần. Bấm 5 lần vẫn không đổi thì
+ *     đánh dấu ô đó "lì", bỏ qua và đi nước khác (không kẹt, không bấm
+ *     mãi 1 ô). Ô lì được quên khi bấm BẬT lại (ván mới).
+ *   - Chuột giả lập mang TỌA ĐỘ THẬT (giữa ô, đo bằng getBoundingClientRect)
+ *     thay vì (0,0), để game nào dùng tọa độ cũng nhận đúng ô.
  *
  * An toàn: chỉ giả lập click chuột thật lên ô (mousedown/mouseup/click và
  * contextmenu để cắm cờ), không đụng gì khác trên trang.
@@ -43,34 +47,24 @@
   if (oldPanel) oldPanel.remove();
   if (window.__msSolverTimer) { clearInterval(window.__msSolverTimer); window.__msSolverTimer = null; }
 
-  var TICK_MS = 60; // quét bàn mỗi 60ms, mỗi tick chỉ 1 nước đi
+  var TICK_MS = 300; // nhịp chậm 300ms/tick, mỗi tick chỉ 1 nước đi (không cần nhanh)
   var MAX_VARS = 60; // cụm biên quá to thì dùng ước lượng cục bộ thay vì liệt kê
   var MAX_SOLUTIONS = 100000; // giới hạn số cách đặt mìn liệt kê
-  var ENUM_BUDGET_MS = 30; // liệt kê quá 30ms thì bỏ, không treo trang
-  var MAX_UNCHANGED_TICKS = 40; // bấm xong mà bàn không đổi ~2.4s thì tính lại
+  var ENUM_BUDGET_MS = 1000; // liệt kê quá 1s thì bỏ, không treo trang (mỗi nước tối đa 5s)
+  var VERIFY_WAIT_MS = 600; // bấm xong chờ tối đa 600ms để game cập nhật rồi mới xác minh
+  var MAX_ATTEMPTS = 5; // 1 ô bấm tối đa 5 lần, vẫn không đổi thì đánh dấu "lì", bỏ qua
 
   var stats = { moves: 0, guesses: 0, startedAt: null };
 
-  /* Trạng thái chờ bàn cập nhật sau mỗi nước đi */
-  var pendingAction = null; // nước vừa bấm, đang chờ game cập nhật DOM
-  var lastSig = null; // chữ ký bàn lúc bấm nước đó
-  var unchangedTicks = 0;
+  /* Trạng thái chờ xác minh sau mỗi nước đi */
+  var pendingAction = null; // {x, y, kind, attempts, dispatchedAt}
+  var badCells = new Set(); // các ô "lì": bấm 5 lần vẫn không đổi -> bỏ qua
 
   function key(x, y) { return x + ',' + y; }
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
   function now() {
     return (typeof performance !== 'undefined' && performance.now)
       ? performance.now() : Date.now();
-  }
-
-  /* Chữ ký bàn cờ: đổi khi bất kỳ ô nào đổi trạng thái (mở/cắm cờ/dính mìn) */
-  function boardSignature(board) {
-    var parts = [];
-    board.cells.forEach(function (c) {
-      parts.push(c.state === 'open' ? ('o' + c.num)
-        : (c.state === 'flag' ? 'f' : (c.state === 'mine' ? 'm' : 'c')));
-    });
-    return parts.join('');
   }
 
   /* ================= ĐỌC BÀN CỜ TỪ DOM ================= */
@@ -288,8 +282,8 @@
           var p = en.mineCounts[i] / en.solutions;
           result.probMap.set(key(cell.x, cell.y), p);
           expectedFrontierMines += p;
-          if (p === 0) result.open.push(cell);
-          else if (p === 1) result.flag.push(cell);
+          if (p === 0 && !badCells.has(key(cell.x, cell.y))) result.open.push(cell);
+          else if (p === 1 && !badCells.has(key(cell.x, cell.y))) result.flag.push(cell);
         });
       } else {
         var probs = localProbs(g.vars, g.cons);
@@ -297,8 +291,8 @@
           var p = probs[key(cell.x, cell.y)];
           result.probMap.set(key(cell.x, cell.y), p);
           expectedFrontierMines += p;
-          if (p === 0) result.open.push(cell);
-          else if (p === 1) result.flag.push(cell);
+          if (p === 0 && !badCells.has(key(cell.x, cell.y))) result.open.push(cell);
+          else if (p === 1 && !badCells.has(key(cell.x, cell.y))) result.flag.push(cell);
         });
       }
     });
@@ -309,11 +303,13 @@
        nhất (ô đó mà an toàn thì dễ là ô 0, mở ra cả vùng, cho nhiều
        thông tin hơn là bấm 1 ô lẻ với xác suất thấp hơn có 2-3%). */
     var bestP = Infinity;
-    result.probMap.forEach(function (p) {
+    result.probMap.forEach(function (p, k) {
+      if (badCells.has(k)) return;
       if (p > 0 && p < 1 && p < bestP) bestP = p;
     });
     var best = null, bestInfo = -1, bestCandP = Infinity;
     result.probMap.forEach(function (p, k) {
+      if (badCells.has(k)) return;
       if (p <= 0 || p >= 1 || p > bestP + 0.05) return;
       var cell = frontier.get(k);
       var info = closedNeighbors(board, cell);
@@ -333,7 +329,7 @@
     board.cells.forEach(function (c) {
       if (c.state !== 'closed') return;
       totalClosed++;
-      if (!frontier.has(key(c.x, c.y))) nonFrontier.push(c);
+      if (!frontier.has(key(c.x, c.y)) && !badCells.has(key(c.x, c.y))) nonFrontier.push(c);
     });
     if (minesLeft !== null && nonFrontier.length) {
       var freshP = clamp((minesLeft - expectedFrontierMines) / nonFrontier.length, 0, 1);
@@ -358,13 +354,13 @@
     var closed = [];
     var opened = 0;
     board.cells.forEach(function (c) {
-      if (c.state === 'closed') closed.push(c);
+      if (c.state === 'closed' && !badCells.has(key(c.x, c.y))) closed.push(c);
       if (c.state === 'open') opened++;
     });
     if (!closed.length) return null;
     if (opened === 0) {
       var center = board.cells.get(key(Math.floor(board.w / 2), Math.floor(board.h / 2)));
-      if (center && center.state === 'closed') return center;
+      if (center && center.state === 'closed' && !badCells.has(key(center.x, center.y))) return center;
     }
     var best = null, bestN = -1;
     closed.forEach(function (c) {
@@ -392,11 +388,18 @@
     return analyzeBoard(board).bestGuess;
   }
 
-  /* ================= GIẢ LẬP CHUỘT ================= */
+  /* ================= GIẢ LẬP CHUỘT =================
+     Chuột mang tọa độ thật (giữa ô) để game nào dùng tọa độ cũng nhận đúng ô. */
   function fire(el, type, button) {
+    var x = 0, y = 0;
+    if (el.getBoundingClientRect) {
+      var r = el.getBoundingClientRect();
+      x = r.left + r.width / 2;
+      y = r.top + r.height / 2;
+    }
     el.dispatchEvent(new MouseEvent(type, {
       bubbles: true, cancelable: true, button: button,
-      buttons: button === 2 ? 2 : 1, clientX: 0, clientY: 0
+      buttons: button === 2 ? 2 : 1, clientX: x, clientY: y
     }));
   }
   function clickCell(cell) {
@@ -457,7 +460,7 @@
     '<button id="ms-on">\u25b6 B\u1eacT</button>' +
     '<button id="ms-off" class="ms-active">\u25a0 T\u1eaeT</button>' +
     '</div>' +
-    '<div class="ms-foot">SYS://MINESWEEPER.SOLVER v2.1</div>' +
+    '<div class="ms-foot">SYS://MINESWEEPER.SOLVER v2.2</div>' +
     '</div>';
   document.body.appendChild(panel);
 
@@ -491,11 +494,26 @@
   }
 
   /* ================= VÒNG LẶP CHÍNH =================
-     Mỗi tick CHỈ 1 nước đi (cắm 1 cờ, hoặc mở 1 ô, hoặc đoán 1 ô),
-     rồi CHỜ game cập nhật bàn mới tính nước tiếp. Bấm cả loạt theo
-     ảnh bàn cũ là nguyên nhân đơ/kẹt: game chưa kịp mở ô thì solver
-     đã bấm lại ô đó (thành chord), cắm cờ lại ô đã cắm (thành gỡ cờ).
+     Mỗi tick CHỈ 1 nước đi. Bấm xong XÁC MINH đúng ô vừa bấm đã đổi
+     trạng thái chưa (mở -> đã mở, cờ -> đã cắm); chưa đổi thì chờ rồi
+     BẤM LẠI (tối đa 5 lần); 5 lần vẫn không đổi thì đánh dấu ô "lì",
+     bỏ qua đi nước khác. Không cần mở nhanh — mỗi nước tối đa 5s.
      Lỗi bất ngờ trong 1 tick thì dừng an toàn thay vì quay vòng lặp. */
+  function actionLanded(board, action) {
+    var cell = board.cells.get(key(action.x, action.y));
+    if (!cell) return false;
+    if (action.kind === 'flag') return cell.state === 'flag';
+    return cell.state === 'open' || cell.state === 'mine';
+  }
+
+  function dispatchAction(action, board) {
+    var cell = board.cells.get(key(action.x, action.y));
+    if (!cell) return false;
+    if (action.kind === 'flag') flagCell(cell);
+    else clickCell(cell);
+    return true;
+  }
+
   function tick() {
     try {
       var board = readBoard();
@@ -505,21 +523,31 @@
       if (st === 'won') { setStatus('THẮNG RỒI!'); updateStats(board); stop(); return; }
       if (st === 'lost') { setStatus('THUA — DÍNH MÌN'); updateStats(board); stop(); return; }
 
-      var sig = boardSignature(board);
-      if (pendingAction && sig === lastSig) {
-        /* Bàn chưa đổi sau nước vừa bấm: game chưa kịp cập nhật, chờ thêm.
-           Quá lâu không đổi thì coi như nước đó không có tác dụng, tính lại. */
-        unchangedTicks++;
-        if (unchangedTicks <= MAX_UNCHANGED_TICKS) {
+      /* --- Xác minh nước vừa bấm đã ăn chưa --- */
+      if (pendingAction) {
+        if (actionLanded(board, pendingAction)) {
+          pendingAction = null; // bấm đã ăn, tính nước tiếp
+        } else if (now() - pendingAction.dispatchedAt < VERIFY_WAIT_MS) {
           setStatus('ĐANG CHỜ BÀN...');
           updateStats(board);
+          return; // game chưa kịp cập nhật, chờ thêm
+        } else if (pendingAction.attempts < MAX_ATTEMPTS) {
+          // chờ đủ lâu mà ô vẫn chưa đổi -> bấm lại
+          pendingAction.attempts++;
+          pendingAction.dispatchedAt = now();
+          if (dispatchAction(pendingAction, board)) {
+            setStatus('BẤM LẠI LẦN ' + pendingAction.attempts + '...');
+          } else {
+            pendingAction = null;
+          }
+          updateStats(board);
           return;
+        } else {
+          // bấm 5 lần vẫn không đổi -> ô lì, bỏ qua đi nước khác
+          badCells.add(key(pendingAction.x, pendingAction.y));
+          setStatus('Ô ' + pendingAction.x + ',' + pendingAction.y + ' KHÔNG BẤM ĐƯỢC');
+          pendingAction = null;
         }
-        pendingAction = null;
-        unchangedTicks = 0;
-      } else {
-        pendingAction = null;
-        unchangedTicks = 0;
       }
 
       var a = analyzeBoard(board);
@@ -529,24 +557,22 @@
       else if (a.bestGuess) { action = a.bestGuess; kind = 'guess'; }
       if (!action) { setStatus('HẾT NƯỚC ĐI'); updateStats(board); stop(); return; }
 
+      var act = { x: action.x, y: action.y, kind: kind, attempts: 1, dispatchedAt: now() };
+      if (!dispatchAction(act, board)) { setStatus('HẾT NƯỚC ĐI'); updateStats(board); stop(); return; }
       if (kind === 'flag') {
-        flagCell(action);
         setStatus('ĐANG CẮM CỜ...');
         elProb.textContent = '—';
       } else if (kind === 'open') {
-        clickCell(action);
         setStatus('ĐANG MỞ Ô...');
         elProb.textContent = '—';
       } else {
-        clickCell(action);
         stats.guesses++;
         var pct = Math.round(a.bestProb * 100);
         setStatus('ĐOÁN MÒ (' + pct + '% DÍNH)');
         elProb.textContent = pct + '%';
       }
       stats.moves++;
-      pendingAction = { x: action.x, y: action.y, kind: kind };
-      lastSig = sig;
+      pendingAction = act;
       updateStats(board);
     } catch (err) {
       setStatus('LỖI: ' + (err && err.message ? err.message : err));
@@ -559,8 +585,7 @@
     running = true;
     stats.startedAt = Date.now();
     pendingAction = null;
-    lastSig = null;
-    unchangedTicks = 0;
+    badCells.clear(); // ván mới: quên các ô lì của ván cũ
     elOn.classList.add('ms-active');
     elOff.classList.remove('ms-active');
     setStatus('ĐANG QUÉT BÀN...');
@@ -596,13 +621,12 @@
     solveStep: solveStep,
     guessCell: guessCell,
     gameStatus: gameStatus,
-    boardSignature: boardSignature,
     start: start,
     stop: stop,
     tick: tick,
     stats: stats
   };
 
-  console.log('%c[MINESWEEPER SOLVER v2.1] %cMenu đã hiện ở góc phải trên. Bấm BẬT để tự chơi.',
+  console.log('%c[MINESWEEPER SOLVER v2.2] %cMenu đã hiện ở góc phải trên. Bấm BẬT để tự chơi.',
     'color:#00ff41;font-weight:bold', 'color:#fff');
 })();
