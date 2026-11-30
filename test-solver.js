@@ -24,7 +24,8 @@ class FakeEl {
   getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; }
   addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
   appendChild(c) { this.children.push(c); return c; }
-  dispatchEvent(ev) { this.events.push(ev.type + ':' + ev.button); return true; }
+  dispatchEvent(ev) { this.events.push(ev.type + ':' + ev.button); this.lastEvent = ev; return true; }
+  getBoundingClientRect() { return { left: 100, top: 200, width: 34, height: 34, right: 134, bottom: 234 }; }
   set innerHTML(v) {
     this._html = v;
     // phân tích id="..." trong HTML để getElementById tìm được các nút
@@ -81,7 +82,7 @@ function makeDocument(cells, faceClass, minesDigits) {
 // Stub toàn cục rồi eval file solver
 function loadSolver(cells, faceClass, minesDigits) {
   global.document = makeDocument(cells, faceClass, minesDigits);
-  global.MouseEvent = class { constructor(type, opts) { this.type = type; this.button = opts.button; } };
+  global.MouseEvent = class { constructor(type, opts) { this.type = type; this.button = opts.button; this.clientX = opts.clientX; this.clientY = opts.clientY; } };
   global.setInterval = () => 1;
   global.clearInterval = () => {};
   global.window = global;
@@ -215,6 +216,8 @@ console.log('TEST 6: tick() 1 nước/tick, mở dần 7 ô an toàn');
   assert(clicked.length === 7, '7 ô nhận event click (nhận ' + clicked.length + ')');
   assert(clicked.every(c => c.events.includes('mousedown:0')), 'toàn bộ là click trái');
   assert(opened === 7, 'game đã mở hết 7 ô (nhận ' + opened + ')');
+  assert(clicked.every(c => c.lastEvent && c.lastEvent.clientX > 0 && c.lastEvent.clientY > 0),
+    'click mang tọa độ thật (giữa ô), không phải (0,0)');
 }
 
 /* ---------- TEST 7: thua khi dính mìn -> gameStatus lost ---------- */
@@ -312,6 +315,61 @@ console.log('TEST 11: chờ bàn đổi, không bấm lại ô cũ');
   S.tick(); // bàn đã đổi -> bấm tiếp ô thứ 2
   const clickedAfter3 = cells.filter(c => c.events.length > 0).length;
   assert(clickedAfter3 === 2, 'tick 3 bấm tiếp ô thứ 2 (nhận ' + clickedAfter3 + ')');
+}
+
+/* ---------- TEST 12: bấm xong game chưa nhận -> chờ đủ 600ms thì bấm lại ----------
+   Dùng đồng hồ giả để điều khiển thời gian: tick 1 bấm ô, tick 2 chưa đủ
+   600ms thì chờ, tăng đồng hồ quá 600ms mà ô vẫn chưa đổi thì bấm lại. */
+console.log('TEST 12: game chưa nhận cú bấm -> bấm lại sau 600ms');
+{
+  const cells = makeBoard({ '1,1': 'hd_opened hd_type1', '0,0': 'hd_flag' }, 3, 3);
+  const S = loadSolver(cells);
+  const realPerf = global.performance;
+  let fakeTime = 1000000;
+  global.performance = { now: () => fakeTime };
+  try {
+    S.tick(); // bấm ô đầu tiên (lần 1)
+    const firstCell = cells.find(c => c.events.length > 0);
+    assert(firstCell, 'tick 1 bấm 1 ô');
+    const firstCount = firstCell.events.length;
+    S.tick(); // chưa đủ 600ms -> chờ, không bấm lại
+    assert(firstCell.events.length === firstCount, 'chưa đủ 600ms thì chờ, không bấm lại');
+    fakeTime += 700; // quá 600ms, ô vẫn chưa đổi
+    S.tick(); // -> bấm lại lần 2
+    assert(firstCell.events.length > firstCount, 'quá 600ms mà ô chưa đổi thì bấm lại (nhận ' + firstCell.events.length + ' event, trước ' + firstCount + ')');
+  } finally {
+    global.performance = realPerf;
+  }
+}
+
+/* ---------- TEST 13: ô bấm 5 lần vẫn không đổi -> đánh dấu lì, đi nước khác ----------
+   Game KHÔNG BAO GIỜ mở ô đầu tiên: solver bấm lại tới 5 lần rồi bỏ ô đó,
+   bấm ô khác. Ô lì không bị bấm thêm nữa. */
+console.log('TEST 13: ô lì sau 5 lần bấm -> bỏ qua, bấm ô khác');
+{
+  const cells = makeBoard({ '1,1': 'hd_opened hd_type1', '0,0': 'hd_flag' }, 3, 3);
+  const S = loadSolver(cells);
+  const realPerf = global.performance;
+  let fakeTime = 2000000;
+  global.performance = { now: () => fakeTime };
+  try {
+    S.tick(); // bấm ô đầu tiên (lần 1)
+    const firstCell = cells.find(c => c.events.length > 0);
+    assert(firstCell, 'tick 1 bấm 1 ô');
+    for (let i = 0; i < 10; i++) {
+      fakeTime += 700;
+      S.tick();
+      const clickedKeys = new Set(cells.filter(c => c.events.length > 0)
+        .map(c => c.getAttribute('data-x') + ',' + c.getAttribute('data-y')));
+      if (clickedKeys.size > 1) break; // đã bỏ ô lì, bấm ô khác
+    }
+    const clickedKeys = cells.filter(c => c.events.length > 0)
+      .map(c => c.getAttribute('data-x') + ',' + c.getAttribute('data-y'));
+    assert(clickedKeys.length > 1, 'sau 5 lần bấm không đổi thì bỏ ô lì, bấm ô khác; các ô đã bấm: [' + clickedKeys.join(' ') + ']');
+    assert(firstCell.events.length <= 15, 'ô lì chỉ bị bấm tối đa 5 lần (nhận ' + firstCell.events.length + ' event)');
+  } finally {
+    global.performance = realPerf;
+  }
 }
 
 console.log(`\nKẾT QUẢ: ${passed} pass, ${failed} fail`);
