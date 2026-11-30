@@ -21,7 +21,8 @@ class FakeEl {
   getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; }
   addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
   appendChild(c) { this.children.push(c); return c; }
-  dispatchEvent(ev) { this.events.push(ev.type + ':' + ev.button); return true; }
+  dispatchEvent(ev) { this.events.push(ev.type + ':' + ev.button); this.lastEvent = ev; return true; }
+  getBoundingClientRect() { return { left: 100, top: 200, width: 34, height: 34, right: 134, bottom: 234 }; }
   set innerHTML(v) {
     this._html = v;
     const re = /id="([^"]+)"/g; let m;
@@ -141,7 +142,7 @@ function playGame(w, h, mines, seed, maxTicks, verbose) {
     getElementById(id) { return this._byId[id] || global.__idRegistry[id] || null; },
     createElement(tag) { return new FakeEl(tag); },
   };
-  global.MouseEvent = class { constructor(type, opts) { this.type = type; this.button = opts.button; } };
+  global.MouseEvent = class { constructor(type, opts) { this.type = type; this.button = opts.button; this.clientX = opts.clientX; this.clientY = opts.clientY; } };
   global.setInterval = () => 1;
   global.clearInterval = () => {};
   global.window = global;
