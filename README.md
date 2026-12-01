@@ -14,7 +14,7 @@ fetch('https://raw.githubusercontent.com/ontopcommunity/minesweeper-solver/main/
 2. Mở DevTools (`F12`), qua tab **Console**, dán lệnh trên rồi Enter.
 3. Menu hiện ở góc phải trên: bấm **BẬT** để nó tự chơi, **TẮT** để dừng. Bấm **—** để thu nhỏ menu, **+** để mở lại.
 
-## Nó chơi kiểu gì (v2.2 — chơi như pro, chắc chắn đã bấm)
+## Nó chơi kiểu gì (v2.3 — chơi như pro, không bao giờ dừng giữa chừng)
 
 - **Đọc bàn trực tiếp từ DOM** (`#CellsBlock .cell`, theo `data-x`/`data-y`).
 - **Phân tích từ từng ô số đã mở:** với mỗi ô số, đếm ô chưa bấm xung quanh, trừ số cờ đã cắm → còn bao nhiêu mìn trong đúng nhóm ô đó. Đây là 1 ràng buộc.
@@ -27,12 +27,18 @@ fetch('https://raw.githubusercontent.com/ontopcommunity/minesweeper-solver/main/
 - **Tự dừng** khi thắng/thua. Menu hiện luôn tỉ lệ đoán của nước đoán gần nhất.
 - Chỉ giả lập click chuột thật lên ô (`mousedown`/`mouseup`/`click`, `contextmenu` để cắm cờ), không đụng gì khác trên trang.
 
-## Chắc chắn đã bấm (v2.2 — không cần mở nhanh, mỗi nước tối đa 5s)
+## Không bao giờ dừng giữa chừng (v2.3 — soi lại từng dòng, sửa triệt để)
 
-- **Nhịp chậm 300ms/tick, mỗi tick chỉ 1 nước đi.**
-- **Bấm xong xác minh:** đọc lại đúng ô vừa bấm, xem trạng thái của nó đã đổi như mong muốn chưa (mở -> đã mở, cờ -> đã cắm). Chưa đổi thì chờ rồi **bấm lại, tối đa 5 lần**. Bấm 5 lần vẫn không đổi thì đánh dấu ô đó "lì", bỏ qua đi nước khác (không kẹt, không bấm mãi 1 ô; ô lì được quên khi bấm BẬT lại cho ván mới).
-- **Chuột mang tọa độ thật** (giữa ô, đo bằng `getBoundingClientRect`) thay vì (0,0), để game nào dùng tọa độ cũng nhận đúng ô.
-- **Liệt kê có ngân sách 1s** — cụm nào liệt kê quá lâu thì bỏ, dùng ước lượng cục bộ thay vì treo trang. Lỗi bất ngờ trong 1 tick thì dừng an toàn.
+Tao đọc lại hết mã nguồn và tìm ra 6 chỗ làm nó dừng giữa chừng:
+
+1. **Lỗi lạ trong 1 tick là dừng luôn** — mà dòng trạng thái còn bị ghi đè thành "ĐÃ TẮT" nên không biết lỗi gì. Giờ lỗi lẻ thì chỉ hiện "LỖI: ..." rồi thử lại tick sau, dừng chỉ khi lỗi liên tục 10 tick. Dừng vì "HẾT NƯỚC ĐI" hay "LỖI" thì menu giữ nguyên dòng đó.
+2. **Không đọc được đồng hồ mìn thì hết nước đi** — đoán vùng mới cần số mìn còn lại. Giờ dùng tổng mìn đã nhớ từ đầu ván (còn lại = tổng − cờ đã cắm), hoặc xác suất mặc định, nên vẫn đoán được.
+3. **Ràng buộc vô lý làm hỏng phân tích** — vd số 3 mà chỉ còn 1 ô đóng kề (do đọc nhầm hoặc cờ cắm sai). Trước đây nó tính xác suất 3/1 rồi cắm cờ nhầm. Giờ bỏ qua ràng buộc vô lý.
+4. **Mìn lộ đọc nhầm thành ô đóng** — ô dính mìn có khi không mang class `hd_opened`. Trước đây solver không nhận ra đã thua, bấm tiếp lên bàn đã thua rồi kẹt. Giờ mìn lộ luôn được nhận ra dù game hiển thị kiểu nào.
+5. **Hết ô đóng mà không nhận là thắng** — mặt cười chưa kịp đổi thì solver tưởng còn chơi, phân tích không ra nước đi rồi dừng. Giờ hết ô đóng (không dính mìn) là thắng.
+6. **Ô "lì" bị loại vĩnh viễn** — trước đây ô bấm 5 lần không đổi thì bị loại hẳn. Giờ chỉ loại 30 giây, hết 30s được thử lại (game bận lúc đó thì sau hết bận).
+
+Thêm 2 lớp dự phòng: còn ô đóng mà phân tích không ra nước đi thì bấm 1 ô bất kỳ thay vì dừng; quá 15s không bấm được nước nào thì reset rồi thử lại. Nhịp vẫn chậm 300ms/tick, mỗi tick 1 nước, bấm xong xác minh + bấm lại tối đa 5 lần, chuột mang tọa độ thật.
 
 ## Menu
 
@@ -40,7 +46,7 @@ Giao diện hacker (đen + xanh lá, monospace), hiển thị: trạng thái (`�
 
 ## Test
 
-Logic solver đã test bằng board giả lập trên Node (`test-solver.js`): 39/39 pass — luật mở, luật cắm cờ, liệt kê toàn bộ cách đặt mìn (pattern mà luật thường + tập con không giải được), xác suất chính xác 50/50, đoán vùng mới khi an toàn gấp đôi, ván mới bấm giữa bàn, 1 nước/tick + chờ bàn đổi, cụm biên lớn không liệt kê tới đơ, xác minh cú bấm + bấm lại sau 600ms, ô lì sau 5 lần thì bỏ qua, click mang tọa độ thật, thắng/thua.
+Logic solver đã test bằng board giả lập trên Node (`test-solver.js`): 52/52 pass — luật mở, luật cắm cờ, liệt kê toàn bộ cách đặt mìn (pattern mà luật thường + tập con không giải được), xác suất chính xác 50/50, đoán vùng mới khi an toàn gấp đôi, ván mới bấm giữa bàn, 1 nước/tick + chờ bàn đổi, cụm biên lớn không liệt kê tới đơ, xác minh cú bấm + bấm lại sau 600ms, ô lì sau 5 lần thì bỏ qua 30s rồi thử lại, click mang tọa độ thật, mìn lộ (chỉ hd_type9) nhận ra là thua, ràng buộc vô lý không cắm cờ nhầm, mất đồng hồ mìn vẫn đoán vùng mới, stop() giữ nguyên dòng trạng thái cuối, hết ô đóng là thắng, thắng/thua.
 
 Mô phỏng chơi full ván với game Minesweeper thật (`test-play.js`, mở/flood/cắm cờ y như game): 3 cấp độ, 7 ván — không tick nào quá 36ms, không thua vì nước suy luận sai (chỉ thua khi đoán mò), không kẹt giữa chừng. Tỉ lệ thắng đo trên 10 ván/cấp: Beginner 10/10, Intermediate 8/10, Expert 5/10 (trung bình chỉ đoán 1–4 lần/ván).
 
