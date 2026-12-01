@@ -19,6 +19,12 @@ class FakeEl {
     this.attrs = {};
     this.textContent = '';
     this.events = []; // các event đã dispatch (để kiểm tra click/flag)
+    this.classList = {
+      _set: new Set(),
+      add(c) { this._set.add(c); },
+      remove(c) { this._set.delete(c); },
+      contains(c) { return this._set.has(c); },
+    };
   }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; }
@@ -367,6 +373,130 @@ console.log('TEST 13: ô lì sau 5 lần bấm -> bỏ qua, bấm ô khác');
       .map(c => c.getAttribute('data-x') + ',' + c.getAttribute('data-y'));
     assert(clickedKeys.length > 1, 'sau 5 lần bấm không đổi thì bỏ ô lì, bấm ô khác; các ô đã bấm: [' + clickedKeys.join(' ') + ']');
     assert(firstCell.events.length <= 15, 'ô lì chỉ bị bấm tối đa 5 lần (nhận ' + firstCell.events.length + ' event)');
+  } finally {
+    global.performance = realPerf;
+  }
+}
+
+/* ---------- TEST 14: mìn lộ không mang class hd_opened vẫn nhận ra là thua ----------
+   Ô dính mìn có thể chỉ mang class hd_type9 (không có hd_opened) — trước
+   đây solver đọc nhầm thành ô đóng, không nhận ra đã thua, bấm tiếp lên
+   bàn đã thua rồi kẹt. */
+console.log('TEST 14: ô mìn lộ (chỉ hd_type9, không hd_opened) -> thua');
+{
+  const cells = makeBoard({ '1,1': 'hd_type9', '0,0': 'hd_opened hd_type1' }, 3, 3);
+  const S = loadSolver(cells);
+  const b = S.readBoard();
+  assert(b.cells.get('1,1').state === 'mine', 'ô hd_type9 đọc thành mine (nhận ' + b.cells.get('1,1').state + ')');
+  assert(S.gameStatus(b) === 'lost', 'gameStatus = lost (nhận ' + S.gameStatus(b) + ')');
+}
+
+/* ---------- TEST 15: ràng buộc vô lý thì bỏ qua, không cắm cờ nhầm ----------
+   Ô số 3 mà chỉ còn 1 ô đóng kề (do đọc nhầm/cờ sai) là ràng buộc vô lý
+   (3 mìn trong 1 ô). Trước đây localProbs tính q=3/1=3 -> p=1 -> cắm cờ
+   nhầm ô an toàn. Giờ bỏ qua, không cắm cờ. */
+console.log('TEST 15: ràng buộc vô lý (số 3, 1 ô đóng kề) -> không cắm cờ nhầm');
+{
+  const cells = makeBoard({ '2,2': 'hd_opened hd_type3' }, 5, 5);
+  // chỉ (1,1) là ô đóng, còn lại đều mở (không số) -> (2,2) chỉ có 1 ô đóng kề
+  cells.forEach(c => {
+    const k = c.getAttribute('data-x') + ',' + c.getAttribute('data-y');
+    if (k !== '1,1' && k !== '2,2') c.className = 'cell size34 hd_opened';
+  });
+  const S = loadSolver(cells);
+  const b = S.readBoard();
+  const s = S.solveStep(b);
+  assert(s.flag.length === 0, 'không cắm cờ nhầm từ ràng buộc vô lý (nhận ' + s.flag.length + ' cờ)');
+  assert(s.open.length === 0, 'không mở nhầm từ ràng buộc vô lý (nhận ' + s.open.length + ' ô mở)');
+}
+
+/* ---------- TEST 16: không đọc được đồng hồ mìn vẫn đoán vùng mới được ----------
+   Xóa đồng hồ mìn khỏi DOM -> readMinesLeft = null. Trước đây solver hết
+   nước đi rồi dừng. Giờ vẫn đoán vùng mới (xác suất mặc định) thay vì dừng. */
+console.log('TEST 16: mất đồng hồ mìn -> vẫn đoán vùng mới, không dừng');
+{
+  const cells = makeBoard({
+    '2,2': 'hd_opened hd_type2',
+    '1,1': 'hd_closed', '1,2': 'hd_closed', '1,3': 'hd_closed',
+    '4,4': 'hd_closed', '4,3': 'hd_closed', '3,4': 'hd_closed',
+  }, 5, 5);
+  // các ô còn lại mở (không số) để không tạo thêm ràng buộc
+  cells.forEach(c => {
+    if (c.className === 'cell size34 hd_closed' && !['1,1', '1,2', '1,3', '4,4', '4,3', '3,4'].includes(c.getAttribute('data-x') + ',' + c.getAttribute('data-y'))) {
+      c.className = 'cell size34 hd_opened';
+    }
+  });
+  const S = loadSolver(cells);
+  // xóa đồng hồ mìn khỏi DOM giả
+  delete global.__idRegistry['top_area_mines_100'];
+  delete global.__idRegistry['top_area_mines_10'];
+  delete global.__idRegistry['top_area_mines_1'];
+  const g = S.guessCell(S.readBoard());
+  const frontierKeys = ['1,1', '1,2', '1,3'];
+  assert(g, 'vẫn có nước đoán khi mất đồng hồ mìn');
+  assert(g && !frontierKeys.includes(g.x + ',' + g.y),
+    'đoán ở vùng mới (không phải biên 67%), nhận ' + (g ? g.x + ',' + g.y : 'null'));
+}
+
+/* ---------- TEST 17: stop() giữ nguyên dòng trạng thái cuối ----------
+   Trước đây dừng vì HẾT NƯỚC ĐI hay LỖI thì stop() ghi đè thành "ĐÃ TẮT",
+   không biết vì sao dừng. Giờ giữ nguyên dòng đó. */
+console.log('TEST 17: stop() không ghi đè trạng thái HẾT NƯỚC ĐI / LỖI');
+{
+  const cells = makeBoard({ '1,1': 'hd_opened hd_type1', '0,0': 'hd_flag' }, 3, 3);
+  const S = loadSolver(cells);
+  const elStatus = global.document.getElementById('ms-status');
+  elStatus.textContent = 'HẾT NƯỚC ĐI';
+  S.stop();
+  assert(elStatus.textContent === 'HẾT NƯỚC ĐI', 'giữ nguyên "HẾT NƯỚC ĐI" (nhận "' + elStatus.textContent + '")');
+  elStatus.textContent = 'LỖI: test (thử lại)';
+  S.stop();
+  assert(elStatus.textContent === 'LỖI: test (thử lại)', 'giữ nguyên dòng LỖI (nhận "' + elStatus.textContent + '")');
+  elStatus.textContent = 'ĐANG MỞ Ô...';
+  S.stop();
+  assert(elStatus.textContent === 'ĐÃ TẮT', 'trạng thái thường thì đổi thành "ĐÃ TẮT" (nhận "' + elStatus.textContent + '")');
+}
+
+/* ---------- TEST 19: hết ô đóng (không dính mìn) thì là thắng ----------
+   Trước đây chỉ nhận thắng qua mặt cười hoặc closed == minesLeft. Nếu
+   mặt cười chưa kịp đổi mà đã hết ô đóng thì solver tưởng còn chơi, phân
+   tích không ra nước đi rồi dừng với HẾT NƯỚC ĐI. Giờ nhận là thắng. */
+console.log('TEST 19: hết ô đóng -> thắng');
+{
+  const cells = [];
+  for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) {
+    const el = new FakeEl('div');
+    el.setAttribute('data-x', x);
+    el.setAttribute('data-y', y);
+    el.className = 'cell size34 hd_opened hd_type1';
+    cells.push(el);
+  }
+  const S = loadSolver(cells);
+  assert(S.gameStatus(S.readBoard()) === 'won', 'gameStatus = won khi hết ô đóng');
+}
+
+/* ---------- TEST 20: ô "lì" sau 30s được thử lại ----------
+   Ô bị đánh dấu lì chỉ bị loại 30 giây. Hết 30s thì phân tích lại tính
+   nó như bình thường (game bận lúc đó thì sau hết bận). */
+console.log('TEST 20: ô lì hết 30s thì được thử lại');
+{
+  const cells = makeBoard({ '1,1': 'hd_opened hd_type1', '0,0': 'hd_flag' }, 3, 3);
+  const S = loadSolver(cells);
+  const realPerf = global.performance;
+  let fakeTime = 3000000;
+  global.performance = { now: () => fakeTime };
+  try {
+    S.tick(); // bấm ô đầu tiên
+    const firstCell = cells.find(c => c.events.length > 0);
+    assert(firstCell, 'tick 1 bấm 1 ô');
+    const fk = firstCell.getAttribute('data-x') + ',' + firstCell.getAttribute('data-y');
+    // game không bao giờ mở ô này -> bấm lại tới 5 lần -> đánh dấu lì
+    for (let i = 0; i < 6; i++) { fakeTime += 700; S.tick(); }
+    const openBefore = S.analyzeBoard(S.readBoard()).open.map(c => c.x + ',' + c.y);
+    assert(!openBefore.includes(fk), 'ô lì bị loại khỏi nước mở (mở được: [' + openBefore.join(' ') + '])');
+    fakeTime += 31000; // quá 30s
+    const openAfter = S.analyzeBoard(S.readBoard()).open.map(c => c.x + ',' + c.y);
+    assert(openAfter.includes(fk), 'hết 30s thì ô lì lại được tính (mở được: [' + openAfter.join(' ') + '])');
   } finally {
     global.performance = realPerf;
   }
