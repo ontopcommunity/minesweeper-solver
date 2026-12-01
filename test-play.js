@@ -16,6 +16,12 @@ class FakeEl {
     this.tagName = (tag || 'div').toUpperCase();
     this.className = ''; this.style = {}; this.children = [];
     this.listeners = {}; this.attrs = {}; this.textContent = ''; this.events = [];
+    this.classList = {
+      _set: new Set(),
+      add(c) { this._set.add(c); },
+      remove(c) { this._set.delete(c); },
+      contains(c) { return this._set.has(c); },
+    };
   }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; }
