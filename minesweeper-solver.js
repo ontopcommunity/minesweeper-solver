@@ -1,5 +1,5 @@
 /* ============================================================================
- * MINESWEEPER AUTO-SOLVER v2.2 — chơi như pro, chạy trong DevTools Console
+ * MINESWEEPER AUTO-SOLVER v2.3 — chơi như pro, chạy trong DevTools Console
  *
  * Cách dùng:
  *   1. Mở trang chơi dò mìn (minesweeper.online).
@@ -26,15 +26,33 @@
  *   - Ván mới (chưa mở ô nào): bấm ngay giữa bàn để mở vùng to nhất.
  *   - Tự dừng khi thắng/thua.
  *
- * Chắc chắn đã bấm (v2.2 — không cần mở nhanh, mỗi nước tối đa 5s):
- *   - Nhịp chậm 300ms/tick, mỗi tick chỉ 1 nước đi.
- *   - Bấm xong XÁC MINH: đọc lại đúng ô vừa bấm, xem trạng thái của nó
- *     đã đổi như mong muốn chưa (mở -> đã mở, cờ -> đã cắm). Chưa đổi
+ * Không bao giờ dừng giữa chừng (v2.3 — soi lại từng dòng, sửa triệt để):
+ *   - Nhịp chậm 300ms/tick, mỗi tick chỉ 1 nước đi (không cần mở nhanh,
+ *     mỗi nước tối đa 5s).
+ *   - Bấm xong XÁC MINH đúng ô vừa bấm đã đổi trạng thái chưa; chưa đổi
  *     thì chờ rồi BẤM LẠI, tối đa 5 lần. Bấm 5 lần vẫn không đổi thì
- *     đánh dấu ô đó "lì", bỏ qua và đi nước khác (không kẹt, không bấm
- *     mãi 1 ô). Ô lì được quên khi bấm BẬT lại (ván mới).
- *   - Chuột giả lập mang TỌA ĐỘ THẬT (giữa ô, đo bằng getBoundingClientRect)
- *     thay vì (0,0), để game nào dùng tọa độ cũng nhận đúng ô.
+ *     đánh dấu ô đó "lì" 30 giây (hết 30s được thử lại), bỏ qua đi nước
+ *     khác. Ô lì được quên hẳn khi bấm BẬT lại (ván mới).
+ *   - Chuột giả lập mang TỌA ĐỘ THẬT (giữa ô) để game nào dùng tọa độ
+ *     cũng nhận đúng ô.
+ *   - LỖI BẤT NGỜ TRONG 1 TICK KHÔNG DỪNG NỮA: chỉ hiện "LỖI: ..." rồi
+ *     thử lại tick sau (dừng chỉ khi lỗi liên tục 10 tick). Trước đây
+ *     1 lỗi lạ là dừng luôn, mà dòng trạng thái còn bị ghi đè thành
+ *     "ĐÃ TẮT" nên không biết lỗi gì.
+ *   - DÒNG TRẠNG THÁI KHÔNG BỊ GHI ĐÈ NỮA: dừng vì "HẾT NƯỚC ĐI" hay
+ *     "LỖI: ..." thì menu giữ nguyên dòng đó, không đổi thành "ĐÃ TẮT".
+ *   - KHÔNG DỪNG KHI KHÔNG ĐỌC ĐƯỢC ĐỒNG HỒ MÌN: đoán vùng mới vẫn chạy
+ *     được (dùng tổng mìn đã nhớ từ đầu ván, hoặc xác suất mặc định),
+ *     thay vì hết nước đi.
+ *   - DỰ PHÒNG CUỐI: còn ô đóng mà phân tích không ra nước đi thì bấm
+ *     1 ô đóng bất kỳ (chọn ô mở được vùng to nhất) thay vì dừng.
+ *   - RÀNG BUỘC VÔ LÝ (vd số 2 mà chỉ còn 1 ô đóng kề — do đọc nhầm
+ *     hoặc cờ cắm sai) thì BỎ QUA, không để nó làm hỏng cả phân tích
+ *     hay cắm cờ nhầm.
+ *   - MÌN LỘ (ô dính mìn) luôn được nhận ra dù game hiển thị kiểu nào
+ *     (kể cả khi ô mìn không mang class hd_opened), để dừng đúng lúc
+ *     là thua thay vì bấm tiếp lên bàn đã thua.
+ *   - Thắng được nhận ra cả khi hết ô đóng (không chỉ khi mặt cười).
  *
  * An toàn: chỉ giả lập click chuột thật lên ô (mousedown/mouseup/click và
  * contextmenu để cắm cờ), không đụng gì khác trên trang.
@@ -53,18 +71,35 @@
   var ENUM_BUDGET_MS = 1000; // liệt kê quá 1s thì bỏ, không treo trang (mỗi nước tối đa 5s)
   var VERIFY_WAIT_MS = 600; // bấm xong chờ tối đa 600ms để game cập nhật rồi mới xác minh
   var MAX_ATTEMPTS = 5; // 1 ô bấm tối đa 5 lần, vẫn không đổi thì đánh dấu "lì", bỏ qua
+  var BAD_CELL_TTL_MS = 30000; // ô "lì" sau 30s được thử lại (game bận lúc đó thì sau hết bận)
+  var MAX_CONSEC_ERRORS = 10; // lỗi liên tục 10 tick mới dừng hẳn (lỗi lẻ thì thử lại)
+  var WATCHDOG_MS = 15000; // quá 15s không bấm được nước nào thì reset, thử lại từ đầu
+  var DEFAULT_FRESH_P = 0.18; // xác suất mặc định khi không đọc được đồng hồ mìn
 
   var stats = { moves: 0, guesses: 0, startedAt: null };
 
   /* Trạng thái chờ xác minh sau mỗi nước đi */
   var pendingAction = null; // {x, y, kind, attempts, dispatchedAt}
-  var badCells = new Set(); // các ô "lì": bấm 5 lần vẫn không đổi -> bỏ qua
+  var badCells = new Map(); // ô "lì": key "x,y" -> mốc thời gian đánh dấu (ms)
+  var cachedTotalMines = null; // tổng mìn nhớ từ lần đầu đọc được đồng hồ
+  var lastDispatchAt = 0; // mốc thời gian bấm thành công gần nhất (để watchdog soi)
+  var consecErrors = 0; // số tick lỗi liên tiếp
 
   function key(x, y) { return x + ',' + y; }
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
   function now() {
     return (typeof performance !== 'undefined' && performance.now)
       ? performance.now() : Date.now();
+  }
+  /* Ô có đang bị đánh dấu "lì" (trong 30s) không */
+  function isBad(x, y) {
+    var t = badCells.get(key(x, y));
+    return t !== undefined && (now() - t) < BAD_CELL_TTL_MS;
+  }
+  function markBad(x, y) { badCells.set(key(x, y), now()); }
+  function isBadCellKey(k) {
+    var t = badCells.get(k);
+    return t !== undefined && (now() - t) < BAD_CELL_TTL_MS;
   }
 
   /* ================= ĐỌC BÀN CỜ TỪ DOM ================= */
@@ -77,13 +112,18 @@
       if (isNaN(x) || isNaN(y)) return;
       var cls = el.className || '';
       var cell = { x: x, y: y, el: el, state: 'closed', num: null };
+      /* Thứ tự quan trọng: cờ -> mìn -> mở. Ô mìn lộ phải nhận ra DÙ
+         game có gắn class hd_opened cho nó hay không (kẻo đọc thành số 9
+         rồi phân tích tiếp trên bàn đã thua). Ô số mở cũng nhận ra dù
+         thiếu class hd_opened (chỉ cần có hd_type0-8 là đủ). */
       if (cls.indexOf('flag') !== -1) {
         cell.state = 'flag';
-      } else if (cls.indexOf('hd_opened') !== -1) {
+      } else if (cls.indexOf('mine') !== -1 || /hd_type9/.test(cls)) {
+        cell.state = 'mine';
+      } else if (cls.indexOf('hd_opened') !== -1 || /hd_type[0-8]/.test(cls)) {
         var m = cls.match(/hd_type(\d+)/);
         cell.num = m ? parseInt(m[1], 10) : null;
-        if (cell.num === 9 || cls.indexOf('mine') !== -1) cell.state = 'mine';
-        else cell.state = 'open';
+        cell.state = 'open';
       }
       board.cells.set(key(x, y), cell);
       if (x + 1 > board.w) board.w = x + 1;
@@ -131,6 +171,8 @@
     var fc = face ? (face.className || '') : '';
     if (mineHit || /dead/i.test(fc)) return 'lost';
     if (/win|cool/i.test(fc)) return 'won';
+    /* Hết ô đóng mà không dính mìn thì đã thắng (dù mặt cười chưa kịp đổi) */
+    if (closedCount === 0) return 'won';
     var minesLeft = readMinesLeft();
     if (minesLeft !== null && closedCount > 0 && closedCount === minesLeft) return 'won';
     return 'playing';
@@ -151,7 +193,11 @@
         else if (n.state === 'closed') closed.push(n);
       });
       var remaining = c.num - flags;
-      if (remaining < 0 || closed.length === 0) return;
+      /* Bỏ qua ràng buộc vô lý (vd số 2 mà chỉ còn 1 ô đóng kề, hoặc
+         số cờ đã cắm vượt quá số) — do đọc nhầm hoặc cờ cắm sai. Giữ
+         lại nó sẽ làm hỏng cả phân tích (liệt kê ra 0 cách đặt) hoặc
+         cắm cờ nhầm. */
+      if (remaining < 0 || remaining > closed.length || closed.length === 0) return;
       constraints.push({ cells: closed, mines: remaining });
       closed.forEach(function (n) { frontier.set(key(n.x, n.y), n); });
     });
@@ -228,8 +274,10 @@
       var k = key(cell.x, cell.y);
       var p = 1;
       cons.forEach(function (c) {
+        /* Ràng buộc vô lý thì bỏ qua, không dùng làm bằng chứng */
+        if (c.mines < 0 || c.mines > c.cells.length) return;
         if (c.cells.some(function (n) { return n.x === cell.x && n.y === cell.y; })) {
-          var q = c.mines / c.cells.length;
+          var q = clamp(c.mines / c.cells.length, 0, 1);
           if (q < p) p = q;
         }
       });
@@ -282,8 +330,8 @@
           var p = en.mineCounts[i] / en.solutions;
           result.probMap.set(key(cell.x, cell.y), p);
           expectedFrontierMines += p;
-          if (p === 0 && !badCells.has(key(cell.x, cell.y))) result.open.push(cell);
-          else if (p === 1 && !badCells.has(key(cell.x, cell.y))) result.flag.push(cell);
+          if (p === 0 && !isBad(cell.x, cell.y)) result.open.push(cell);
+          else if (p === 1 && !isBad(cell.x, cell.y)) result.flag.push(cell);
         });
       } else {
         var probs = localProbs(g.vars, g.cons);
@@ -291,8 +339,8 @@
           var p = probs[key(cell.x, cell.y)];
           result.probMap.set(key(cell.x, cell.y), p);
           expectedFrontierMines += p;
-          if (p === 0 && !badCells.has(key(cell.x, cell.y))) result.open.push(cell);
-          else if (p === 1 && !badCells.has(key(cell.x, cell.y))) result.flag.push(cell);
+          if (p === 0 && !isBad(cell.x, cell.y)) result.open.push(cell);
+          else if (p === 1 && !isBad(cell.x, cell.y)) result.flag.push(cell);
         });
       }
     });
@@ -304,12 +352,12 @@
        thông tin hơn là bấm 1 ô lẻ với xác suất thấp hơn có 2-3%). */
     var bestP = Infinity;
     result.probMap.forEach(function (p, k) {
-      if (badCells.has(k)) return;
+      if (isBadCellKey(k)) return;
       if (p > 0 && p < 1 && p < bestP) bestP = p;
     });
     var best = null, bestInfo = -1, bestCandP = Infinity;
     result.probMap.forEach(function (p, k) {
-      if (badCells.has(k)) return;
+      if (isBadCellKey(k)) return;
       if (p <= 0 || p >= 1 || p > bestP + 0.05) return;
       var cell = frontier.get(k);
       var info = closedNeighbors(board, cell);
@@ -323,16 +371,28 @@
        ngoài biên. Chỉ đoán ở đó khi nó an toàn GẤP ĐÔI biên — đoán vùng
        mới hoài mà không giải biên thì chết mòn, vì nước đoán ở biên (dù
        xác suất cao hơn chút) còn cho thông tin để gỡ cả cụm, còn đoán
-       vùng mới thì ván sau vẫn phải đối mặt với biên đó. */
+       vùng mới thì ván sau vẫn phải đối mặt với biên đó.
+       KHÔNG ĐỌC ĐƯỢC ĐỒNG HỒ MÌN thì vẫn đoán được: dùng tổng mìn đã nhớ
+       từ đầu ván (còn lại = tổng - cờ đã cắm), hoặc xác suất mặc định —
+       chứ không hết nước đi rồi dừng. */
+    var flagsCount = 0;
+    board.cells.forEach(function (c) { if (c.state === 'flag') flagsCount++; });
     var minesLeft = readMinesLeft();
-    var totalClosed = 0, nonFrontier = [];
+    if (minesLeft !== null && cachedTotalMines === null) {
+      cachedTotalMines = minesLeft + flagsCount; // tổng mìn = còn lại + đã cắm
+    }
+    if (minesLeft === null && cachedTotalMines !== null) {
+      minesLeft = cachedTotalMines - flagsCount; // đồng hồ lỗi thì tự tính
+    }
+    var nonFrontier = [];
     board.cells.forEach(function (c) {
       if (c.state !== 'closed') return;
-      totalClosed++;
-      if (!frontier.has(key(c.x, c.y)) && !badCells.has(key(c.x, c.y))) nonFrontier.push(c);
+      if (!frontier.has(key(c.x, c.y)) && !isBad(c.x, c.y)) nonFrontier.push(c);
     });
-    if (minesLeft !== null && nonFrontier.length) {
-      var freshP = clamp((minesLeft - expectedFrontierMines) / nonFrontier.length, 0, 1);
+    if (nonFrontier.length) {
+      var freshP = (minesLeft !== null)
+        ? clamp((minesLeft - expectedFrontierMines) / nonFrontier.length, 0, 1)
+        : DEFAULT_FRESH_P;
       if (freshP < bestP * 0.5) {
         var pick = null, pickInfo = -1;
         nonFrontier.forEach(function (c) {
@@ -354,13 +414,13 @@
     var closed = [];
     var opened = 0;
     board.cells.forEach(function (c) {
-      if (c.state === 'closed' && !badCells.has(key(c.x, c.y))) closed.push(c);
+      if (c.state === 'closed' && !isBad(c.x, c.y)) closed.push(c);
       if (c.state === 'open') opened++;
     });
     if (!closed.length) return null;
     if (opened === 0) {
       var center = board.cells.get(key(Math.floor(board.w / 2), Math.floor(board.h / 2)));
-      if (center && center.state === 'closed' && !badCells.has(key(center.x, center.y))) return center;
+      if (center && center.state === 'closed' && !isBad(center.x, center.y)) return center;
     }
     var best = null, bestN = -1;
     closed.forEach(function (c) {
@@ -373,9 +433,19 @@
   /* Xác suất đoán ở vùng mới khi chưa có biên nào */
   function freshProb(board) {
     var minesLeft = readMinesLeft();
-    var totalClosed = 0;
-    board.cells.forEach(function (c) { if (c.state === 'closed') totalClosed++; });
-    if (minesLeft === null || !totalClosed) return 1;
+    var totalClosed = 0, flagsCount = 0;
+    board.cells.forEach(function (c) {
+      if (c.state === 'closed') totalClosed++;
+      if (c.state === 'flag') flagsCount++;
+    });
+    if (minesLeft !== null && cachedTotalMines === null) {
+      cachedTotalMines = minesLeft + flagsCount;
+    }
+    if (minesLeft === null && cachedTotalMines !== null) {
+      minesLeft = cachedTotalMines - flagsCount;
+    }
+    if (minesLeft === null) return DEFAULT_FRESH_P;
+    if (!totalClosed) return 1;
     return clamp(minesLeft / totalClosed, 0, 1);
   }
 
@@ -460,7 +530,7 @@
     '<button id="ms-on">\u25b6 B\u1eacT</button>' +
     '<button id="ms-off" class="ms-active">\u25a0 T\u1eaeT</button>' +
     '</div>' +
-    '<div class="ms-foot">SYS://MINESWEEPER.SOLVER v2.2</div>' +
+    '<div class="ms-foot">SYS://MINESWEEPER.SOLVER v2.3</div>' +
     '</div>';
   document.body.appendChild(panel);
 
@@ -496,9 +566,12 @@
   /* ================= VÒNG LẶP CHÍNH =================
      Mỗi tick CHỈ 1 nước đi. Bấm xong XÁC MINH đúng ô vừa bấm đã đổi
      trạng thái chưa (mở -> đã mở, cờ -> đã cắm); chưa đổi thì chờ rồi
-     BẤM LẠI (tối đa 5 lần); 5 lần vẫn không đổi thì đánh dấu ô "lì",
-     bỏ qua đi nước khác. Không cần mở nhanh — mỗi nước tối đa 5s.
-     Lỗi bất ngờ trong 1 tick thì dừng an toàn thay vì quay vòng lặp. */
+     BẤM LẠI (tối đa 5 lần); 5 lần vẫn không đổi thì đánh dấu ô "lì"
+     30 giây, bỏ qua đi nước khác. Không cần mở nhanh — mỗi nước tối đa 5s.
+     KHÔNG BAO GIỜ DỪNG GIỮA CHỪNG khi còn ô đóng: lỗi lạ trong 1 tick thì
+     chỉ hiện "LỖI: ..." rồi thử lại tick sau (dừng chỉ khi lỗi liên tục
+     10 tick); quá 15s không bấm được nước nào thì reset rồi thử lại;
+     còn ô đóng mà phân tích không ra nước đi thì bấm 1 ô bất kỳ. */
   function actionLanded(board, action) {
     var cell = board.cells.get(key(action.x, action.y));
     if (!cell) return false;
@@ -511,6 +584,7 @@
     if (!cell) return false;
     if (action.kind === 'flag') flagCell(cell);
     else clickCell(cell);
+    lastDispatchAt = now();
     return true;
   }
 
@@ -523,10 +597,20 @@
       if (st === 'won') { setStatus('THẮNG RỒI!'); updateStats(board); stop(); return; }
       if (st === 'lost') { setStatus('THUA — DÍNH MÌN'); updateStats(board); stop(); return; }
 
+      /* Watchdog: quá 15s không bấm được nước nào mà cũng không đang
+         chờ xác minh -> kẹt ở trạng thái lạ, reset rồi thử lại. */
+      if (!pendingAction && lastDispatchAt > 0 && now() - lastDispatchAt > WATCHDOG_MS) {
+        pendingAction = null;
+        badCells.clear();
+        lastDispatchAt = now();
+        setStatus('KHỞI ĐỘNG LẠI...');
+      }
+
       /* --- Xác minh nước vừa bấm đã ăn chưa --- */
       if (pendingAction) {
         if (actionLanded(board, pendingAction)) {
           pendingAction = null; // bấm đã ăn, tính nước tiếp
+          consecErrors = 0;
         } else if (now() - pendingAction.dispatchedAt < VERIFY_WAIT_MS) {
           setStatus('ĐANG CHỜ BÀN...');
           updateStats(board);
@@ -543,8 +627,8 @@
           updateStats(board);
           return;
         } else {
-          // bấm 5 lần vẫn không đổi -> ô lì, bỏ qua đi nước khác
-          badCells.add(key(pendingAction.x, pendingAction.y));
+          // bấm 5 lần vẫn không đổi -> ô lì 30s, bỏ qua đi nước khác
+          markBad(pendingAction.x, pendingAction.y);
           setStatus('Ô ' + pendingAction.x + ',' + pendingAction.y + ' KHÔNG BẤM ĐƯỢC');
           pendingAction = null;
         }
@@ -555,10 +639,25 @@
       if (a.flag.length) { action = a.flag[0]; kind = 'flag'; }
       else if (a.open.length) { action = a.open[0]; kind = 'open'; }
       else if (a.bestGuess) { action = a.bestGuess; kind = 'guess'; }
-      if (!action) { setStatus('HẾT NƯỚC ĐI'); updateStats(board); stop(); return; }
+      if (!action) {
+        /* Dự phòng cuối: còn ô đóng mà phân tích không ra nước đi thì
+           bấm 1 ô đóng bất kỳ (chọn ô mở được vùng to nhất) thay vì
+           dừng giữa chừng. Chỉ dừng khi thật sự hết ô đóng. */
+        var fallback = firstClickCell(board);
+        if (fallback) {
+          action = fallback; kind = 'guess';
+          a.bestProb = freshProb(board); // tỉ lệ đoán dự phòng, không phải 100%
+        } else { setStatus('HẾT NƯỚC ĐI'); updateStats(board); stop(); return; }
+      }
 
       var act = { x: action.x, y: action.y, kind: kind, attempts: 1, dispatchedAt: now() };
-      if (!dispatchAction(act, board)) { setStatus('HẾT NƯỚC ĐI'); updateStats(board); stop(); return; }
+      if (!dispatchAction(act, board)) {
+        /* Không bấm được ô này (ô biến mất khỏi bàn?) -> đánh dấu lì
+           rồi tính nước khác, không dừng. */
+        markBad(action.x, action.y);
+        updateStats(board);
+        return;
+      }
       if (kind === 'flag') {
         setStatus('ĐANG CẮM CỜ...');
         elProb.textContent = '—';
@@ -572,11 +671,16 @@
         elProb.textContent = pct + '%';
       }
       stats.moves++;
+      consecErrors = 0;
       pendingAction = act;
       updateStats(board);
     } catch (err) {
-      setStatus('LỖI: ' + (err && err.message ? err.message : err));
-      stop();
+      /* Lỗi lạ trong 1 tick thì KHÔNG dừng: hiện lỗi, xóa nước đang chờ
+         rồi thử lại tick sau. Chỉ dừng khi lỗi liên tục 10 tick. */
+      consecErrors++;
+      pendingAction = null;
+      setStatus('LỖI: ' + (err && err.message ? err.message : err) + ' (thử lại)');
+      if (consecErrors >= MAX_CONSEC_ERRORS) stop();
     }
   }
 
@@ -586,6 +690,9 @@
     stats.startedAt = Date.now();
     pendingAction = null;
     badCells.clear(); // ván mới: quên các ô lì của ván cũ
+    cachedTotalMines = null;
+    lastDispatchAt = 0;
+    consecErrors = 0;
     elOn.classList.add('ms-active');
     elOff.classList.remove('ms-active');
     setStatus('ĐANG QUÉT BÀN...');
@@ -593,14 +700,18 @@
     tick();
   }
 
+  /* Dừng: GIỮ NGUYÊN dòng trạng thái cuối (THẮNG/THUA/HẾT NƯỚC ĐI/LỖI/
+     Ô KHÔNG BẤM ĐƯỢC) để biết vì sao dừng — không ghi đè thành "ĐÃ TẮT". */
   function stop() {
     running = false;
     if (window.__msSolverTimer) { clearInterval(window.__msSolverTimer); window.__msSolverTimer = null; }
     elOn.classList.remove('ms-active');
     elOff.classList.add('ms-active');
-    if (elStatus.textContent.indexOf('THẮNG') !== 0 && elStatus.textContent.indexOf('THUA') !== 0) {
-      setStatus('ĐÃ TẮT');
-    }
+    var s = elStatus.textContent || '';
+    var terminal = s.indexOf('THẮNG') === 0 || s.indexOf('THUA') === 0 ||
+      s.indexOf('HẾT') === 0 || s.indexOf('LỖI') === 0 ||
+      s.indexOf('KHÔNG BẤM ĐƯỢC') !== -1;
+    if (!terminal) setStatus('ĐÃ TẮT');
   }
 
   elOn.addEventListener('click', start);
@@ -627,6 +738,6 @@
     stats: stats
   };
 
-  console.log('%c[MINESWEEPER SOLVER v2.2] %cMenu đã hiện ở góc phải trên. Bấm BẬT để tự chơi.',
+  console.log('%c[MINESWEEPER SOLVER v2.3] %cMenu đã hiện ở góc phải trên. Bấm BẬT để tự chơi.',
     'color:#00ff41;font-weight:bold', 'color:#fff');
 })();
