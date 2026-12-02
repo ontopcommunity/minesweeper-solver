@@ -438,23 +438,20 @@ console.log('TEST 16: mất đồng hồ mìn -> vẫn đoán vùng mới, khôn
     'đoán ở vùng mới (không phải biên 67%), nhận ' + (g ? g.x + ',' + g.y : 'null'));
 }
 
-/* ---------- TEST 17: stop() giữ nguyên dòng trạng thái cuối ----------
-   Trước đây dừng vì HẾT NƯỚC ĐI hay LỖI thì stop() ghi đè thành "ĐÃ TẮT",
-   không biết vì sao dừng. Giờ giữ nguyên dòng đó. */
-console.log('TEST 17: stop() không ghi đè trạng thái HẾT NƯỚC ĐI / LỖI');
+/* ---------- TEST 17: stop() (chỉ nút TẮT gọi) luôn hiện ĐÃ TẮT ----------
+   v2.4 bỏ hết lệnh dừng tự động nên stop() chỉ còn nút TẮT gọi, không còn
+   giữ dòng trạng thái cuối nữa — bấm TẮT là ĐÃ TẮT. */
+console.log('TEST 17: stop() luôn hiện "ĐÃ TẮT" (chỉ nút TẮT mới dừng được)');
 {
   const cells = makeBoard({ '1,1': 'hd_opened hd_type1', '0,0': 'hd_flag' }, 3, 3);
   const S = loadSolver(cells);
   const elStatus = global.document.getElementById('ms-status');
-  elStatus.textContent = 'HẾT NƯỚC ĐI';
-  S.stop();
-  assert(elStatus.textContent === 'HẾT NƯỚC ĐI', 'giữ nguyên "HẾT NƯỚC ĐI" (nhận "' + elStatus.textContent + '")');
-  elStatus.textContent = 'LỖI: test (thử lại)';
-  S.stop();
-  assert(elStatus.textContent === 'LỖI: test (thử lại)', 'giữ nguyên dòng LỖI (nhận "' + elStatus.textContent + '")');
   elStatus.textContent = 'ĐANG MỞ Ô...';
   S.stop();
-  assert(elStatus.textContent === 'ĐÃ TẮT', 'trạng thái thường thì đổi thành "ĐÃ TẮT" (nhận "' + elStatus.textContent + '")');
+  assert(elStatus.textContent === 'ĐÃ TẮT', 'bấm TẮT thì hiện "ĐÃ TẮT" (nhận "' + elStatus.textContent + '")');
+  elStatus.textContent = 'THẮNG — VÁN MỚI...';
+  S.stop();
+  assert(elStatus.textContent === 'ĐÃ TẮT', 'kể cả đang thắng cũng về "ĐÃ TẮT" khi bấm TẮT (nhận "' + elStatus.textContent + '")');
 }
 
 /* ---------- TEST 19: hết ô đóng (không dính mìn) thì là thắng ----------
@@ -499,6 +496,90 @@ console.log('TEST 20: ô lì hết 30s thì được thử lại');
     assert(openAfter.includes(fk), 'hết 30s thì ô lì lại được tính (mở được: [' + openAfter.join(' ') + '])');
   } finally {
     global.performance = realPerf;
+  }
+}
+
+/* ---------- TEST 21: thắng -> tự bấm mặt cười chơi ván mới, không dừng ----------
+   v2.4: thắng thì restartGame() bấm mặt cười, đếm ván/thắng, timer vẫn chạy. */
+console.log('TEST 21: thắng -> tự bấm mặt cười chơi ván mới, không dừng');
+{
+  // bàn thắng: mìn (2,2) đã cắm cờ, mọi ô còn lại đã mở
+  const cells = makeBoardFromMines(3, 3, ['2,2'], ['0,0', '1,0', '2,0', '0,1', '1,1', '2,1', '0,2', '1,2']);
+  const flagCell = cells.find(c => c.getAttribute('data-x') === '2' && c.getAttribute('data-y') === '2');
+  flagCell.className = 'cell size34 hd_flag';
+  const S = loadSolver(cells);
+  const face = global.document.getElementById('top_area_face');
+  S.start();
+  assert(face.events.some(e => e.indexOf('click:0') === 0), 'thắng thì bấm mặt cười để chơi ván mới (events: [' + face.events.join(' ') + '])');
+  assert(S.stats.games === 1, 'đếm 1 ván (nhận ' + S.stats.games + ')');
+  assert(S.stats.wins === 1, 'đếm 1 thắng (nhận ' + S.stats.wins + ')');
+  assert(global.__msSolverTimer === 1, 'timer vẫn chạy (không dừng) sau khi thắng');
+  const elStatus = global.document.getElementById('ms-status');
+  assert(elStatus.textContent.indexOf('THẮNG') === 0, 'hiện "THẮNG — VÁN MỚI..." (nhận "' + elStatus.textContent + '")');
+}
+
+/* ---------- TEST 22: thua -> tự bấm mặt cười chơi ván mới, không dừng ---------- */
+console.log('TEST 22: thua -> tự bấm mặt cười chơi ván mới, không dừng');
+{
+  // bàn thua: ô (2,2) dính mìn lộ
+  const cells = makeBoard({ '2,2': 'hd_opened hd_type9', '1,1': 'hd_opened hd_type1' }, 3, 3);
+  const S = loadSolver(cells);
+  const face = global.document.getElementById('top_area_face');
+  S.start();
+  assert(face.events.some(e => e.indexOf('click:0') === 0), 'thua thì bấm mặt cười để chơi ván mới (events: [' + face.events.join(' ') + '])');
+  assert(S.stats.games === 1, 'đếm 1 ván (nhận ' + S.stats.games + ')');
+  assert(S.stats.losses === 1, 'đếm 1 thua (nhận ' + S.stats.losses + ')');
+  assert(global.__msSolverTimer === 1, 'timer vẫn chạy (không dừng) sau khi thua');
+  const elStatus = global.document.getElementById('ms-status');
+  assert(elStatus.textContent.indexOf('THUA') === 0, 'hiện "THUA — VÁN MỚI..." (nhận "' + elStatus.textContent + '")');
+}
+
+/* ---------- TEST 23: mọi ô đóng đều "lì" -> xóa dấu lì, bấm tiếp, không dừng ----------
+   Bàn không bao giờ cập nhật (game không mở ô nào): solver bấm lại 5 lần
+   rồi đánh dấu lì, lặp cho hết ô. Khi mọi ô đều lì thì tick() phải xóa
+   hết dấu lì rồi bấm tiếp — không bao giờ dừng. */
+console.log('TEST 23: mọi ô đóng đều lì -> xóa dấu lì, bấm tiếp, không dừng');
+{
+  const cells = makeBoard({ '1,1': 'hd_opened hd_type1', '0,0': 'hd_flag' }, 3, 3);
+  const S = loadSolver(cells);
+  const realPerf = global.performance;
+  let fakeTime = 3000000;
+  global.performance = { now: () => fakeTime };
+  try {
+    S.start();
+    // game không bao giờ mở ô nào -> bấm lại 5 lần rồi đánh dấu lì, lặp cho hết 7 ô
+    for (let i = 0; i < 60; i++) { fakeTime += 700; S.tick(); }
+    cells.forEach(c => { c.events = []; });
+    fakeTime += 700;
+    S.tick();
+    const clicked = cells.find(c => c.events.length > 0);
+    assert(clicked, 'hết ô lì thì xóa dấu lì và bấm 1 ô thay vì dừng');
+    assert(global.__msSolverTimer === 1, 'timer vẫn chạy (không dừng) khi hết nước phân tích');
+    const elStatus = global.document.getElementById('ms-status');
+    assert(elStatus.textContent !== 'ĐÃ TẮT' && elStatus.textContent.indexOf('HẾT') !== 0, 'không hiện ĐÃ TẮT / HẾT NƯỚC ĐI (nhận "' + elStatus.textContent + '")');
+  } finally {
+    global.performance = realPerf;
+  }
+}
+
+/* ---------- TEST 24: lỗi liên tục 15 tick vẫn không dừng ----------
+   v2.4 bỏ hẳn MAX_CONSEC_ERRORS: lỗi bao nhiêu lần cũng chỉ hiện LỖI
+   rồi thử lại, timer không bao giờ bị tắt. */
+console.log('TEST 24: lỗi liên tục 15 tick vẫn không dừng');
+{
+  const cells = makeBoard({ '1,1': 'hd_opened hd_type1' }, 3, 3);
+  const S = loadSolver(cells);
+  const doc = global.document;
+  const origQSA = doc.querySelectorAll.bind(doc);
+  doc.querySelectorAll = () => { throw new Error('test boom'); };
+  try {
+    S.start();
+    for (let i = 0; i < 15; i++) S.tick();
+    assert(global.__msSolverTimer === 1, 'timer vẫn chạy sau 15 tick lỗi liên tiếp (không dừng)');
+    const elStatus = global.document.getElementById('ms-status');
+    assert(elStatus.textContent.indexOf('LỖI:') === 0, 'hiện dòng LỖI chứ không dừng (nhận "' + elStatus.textContent + '")');
+  } finally {
+    doc.querySelectorAll = origQSA;
   }
 }
 
