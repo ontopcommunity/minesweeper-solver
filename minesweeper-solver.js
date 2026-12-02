@@ -1,5 +1,5 @@
 /* ============================================================================
- * MINESWEEPER AUTO-SOLVER v2.3 — chơi như pro, chạy trong DevTools Console
+ * MINESWEEPER AUTO-SOLVER v2.4 — chơi như pro, KHÔNG BAO GIỜ NGỪNG, chạy trong DevTools Console
  *
  * Cách dùng:
  *   1. Mở trang chơi dò mìn (minesweeper.online).
@@ -24,9 +24,16 @@
  *     ưu tiên ô mở được vùng to nhất); chỉ đoán ở vùng chưa động tới
  *     khi vùng đó an toàn GẤP ĐÔI biên.
  *   - Ván mới (chưa mở ô nào): bấm ngay giữa bàn để mở vùng to nhất.
- *   - Tự dừng khi thắng/thua.
+ *   - Thắng/thua thì TỰ CHƠI VÁN MỚI (bấm mặt cười), không dừng.
  *
- * Không bao giờ dừng giữa chừng (v2.3 — soi lại từng dòng, sửa triệt để):
+ * KHÔNG BAO GIỜ NGỪNG KHI ĐANG TỰ CHƠI (v2.4 — cơ chế mới):
+ *   - KHÔNG CÒN BẤT KỲ LỆNH DỪNG TỰ ĐỘNG NÀO trong code: thắng/thua thì
+ *     tự bấm mặt cười chơi ván mới; không còn "HẾT NƯỚC ĐI"; không còn
+ *     "lỗi 10 lần thì dừng". Chỉ có người bấm nút TẮT mới dừng được nó.
+ *   - LUÔN CÓ NƯỚC BẤM: còn ô đóng là còn bấm. Phân tích không ra nước
+ *     thì bấm ô bất kỳ; ô "lì" cũng được thử lại; tất cả ô đóng đều lì
+ *     thì xóa hết dấu lì rồi bấm tiếp — thà bấm lại còn hơn dừng.
+ *   - Bàn chưa sẵn sàng (không đọc được ô nào) thì chờ tick sau.
  *   - Nhịp chậm 300ms/tick, mỗi tick chỉ 1 nước đi (không cần mở nhanh,
  *     mỗi nước tối đa 5s).
  *   - Bấm xong XÁC MINH đúng ô vừa bấm đã đổi trạng thái chưa; chưa đổi
@@ -35,23 +42,16 @@
  *     khác. Ô lì được quên hẳn khi bấm BẬT lại (ván mới).
  *   - Chuột giả lập mang TỌA ĐỘ THẬT (giữa ô) để game nào dùng tọa độ
  *     cũng nhận đúng ô.
- *   - LỖI BẤT NGỜ TRONG 1 TICK KHÔNG DỪNG NỮA: chỉ hiện "LỖI: ..." rồi
- *     thử lại tick sau (dừng chỉ khi lỗi liên tục 10 tick). Trước đây
- *     1 lỗi lạ là dừng luôn, mà dòng trạng thái còn bị ghi đè thành
- *     "ĐÃ TẮT" nên không biết lỗi gì.
- *   - DÒNG TRẠNG THÁI KHÔNG BỊ GHI ĐÈ NỮA: dừng vì "HẾT NƯỚC ĐI" hay
- *     "LỖI: ..." thì menu giữ nguyên dòng đó, không đổi thành "ĐÃ TẮT".
+ *   - LỖI BẤT NGỜ TRONG 1 TICK KHÔNG DỪNG: chỉ hiện "LỖI: ..." rồi thử
+ *     lại tick sau, lỗi bao nhiêu lần cũng không dừng.
  *   - KHÔNG DỪNG KHI KHÔNG ĐỌC ĐƯỢC ĐỒNG HỒ MÌN: đoán vùng mới vẫn chạy
- *     được (dùng tổng mìn đã nhớ từ đầu ván, hoặc xác suất mặc định),
- *     thay vì hết nước đi.
- *   - DỰ PHÒNG CUỐI: còn ô đóng mà phân tích không ra nước đi thì bấm
- *     1 ô đóng bất kỳ (chọn ô mở được vùng to nhất) thay vì dừng.
+ *     được (dùng tổng mìn đã nhớ từ đầu ván, hoặc xác suất mặc định).
  *   - RÀNG BUỘC VÔ LÝ (vd số 2 mà chỉ còn 1 ô đóng kề — do đọc nhầm
  *     hoặc cờ cắm sai) thì BỎ QUA, không để nó làm hỏng cả phân tích
  *     hay cắm cờ nhầm.
  *   - MÌN LỘ (ô dính mìn) luôn được nhận ra dù game hiển thị kiểu nào
- *     (kể cả khi ô mìn không mang class hd_opened), để dừng đúng lúc
- *     là thua thay vì bấm tiếp lên bàn đã thua.
+ *     (kể cả khi ô mìn không mang class hd_opened), để nhận ra là thua
+ *     rồi chơi ván mới thay vì bấm tiếp lên bàn đã thua.
  *   - Thắng được nhận ra cả khi hết ô đóng (không chỉ khi mặt cười).
  *
  * An toàn: chỉ giả lập click chuột thật lên ô (mousedown/mouseup/click và
@@ -72,18 +72,18 @@
   var VERIFY_WAIT_MS = 600; // bấm xong chờ tối đa 600ms để game cập nhật rồi mới xác minh
   var MAX_ATTEMPTS = 5; // 1 ô bấm tối đa 5 lần, vẫn không đổi thì đánh dấu "lì", bỏ qua
   var BAD_CELL_TTL_MS = 30000; // ô "lì" sau 30s được thử lại (game bận lúc đó thì sau hết bận)
-  var MAX_CONSEC_ERRORS = 10; // lỗi liên tục 10 tick mới dừng hẳn (lỗi lẻ thì thử lại)
+  var RESTART_COOLDOWN_MS = 1000; // thắng/thua: bấm mặt cười rồi chờ 1s cho bàn mới hiện ra
   var WATCHDOG_MS = 15000; // quá 15s không bấm được nước nào thì reset, thử lại từ đầu
   var DEFAULT_FRESH_P = 0.18; // xác suất mặc định khi không đọc được đồng hồ mìn
 
-  var stats = { moves: 0, guesses: 0, startedAt: null };
+  var stats = { moves: 0, guesses: 0, games: 0, wins: 0, losses: 0, startedAt: null };
 
   /* Trạng thái chờ xác minh sau mỗi nước đi */
   var pendingAction = null; // {x, y, kind, attempts, dispatchedAt}
   var badCells = new Map(); // ô "lì": key "x,y" -> mốc thời gian đánh dấu (ms)
   var cachedTotalMines = null; // tổng mìn nhớ từ lần đầu đọc được đồng hồ
   var lastDispatchAt = 0; // mốc thời gian bấm thành công gần nhất (để watchdog soi)
-  var consecErrors = 0; // số tick lỗi liên tiếp
+  var restartCooldownUntil = 0; // đang chờ bàn mới sau khi thắng/thua: chưa bấm gì tới mốc này
 
   function key(x, y) { return x + ',' + y; }
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -526,11 +526,12 @@
     '<div class="ms-line">&gt; N\u01af\u1edaC \u0110I: <b id="ms-moves">0</b> | \u0110O\u00c1N: <b id="ms-guess">0</b></div>' +
     '<div class="ms-line">&gt; T\u1ec8 L\u1ec6 \u0110O\u00c1N: <b id="ms-prob">\u2014</b></div>' +
     '<div class="ms-line">&gt; TH\u1edcI GIAN: <b id="ms-time">0s</b></div>' +
+    '<div class="ms-line">&gt; V\u00c1N: <b id="ms-games">0</b> (TH\u1eaeNG <b id="ms-wins">0</b> / THUA <b id="ms-losses">0</b>)</div>' +
     '<div class="ms-btns">' +
     '<button id="ms-on">\u25b6 B\u1eacT</button>' +
     '<button id="ms-off" class="ms-active">\u25a0 T\u1eaeT</button>' +
     '</div>' +
-    '<div class="ms-foot">SYS://MINESWEEPER.SOLVER v2.3</div>' +
+    '<div class="ms-foot">SYS://MINESWEEPER.SOLVER v2.4</div>' +
     '</div>';
   document.body.appendChild(panel);
 
@@ -541,6 +542,9 @@
   var elGuess = document.getElementById('ms-guess');
   var elProb = document.getElementById('ms-prob');
   var elTime = document.getElementById('ms-time');
+  var elGames = document.getElementById('ms-games');
+  var elWins = document.getElementById('ms-wins');
+  var elLosses = document.getElementById('ms-losses');
   var elOn = document.getElementById('ms-on');
   var elOff = document.getElementById('ms-off');
   var elBody = document.getElementById('ms-body');
@@ -561,6 +565,9 @@
     elMoves.textContent = stats.moves;
     elGuess.textContent = stats.guesses;
     elTime.textContent = stats.startedAt ? Math.floor((Date.now() - stats.startedAt) / 1000) + 's' : '0s';
+    elGames.textContent = stats.games;
+    elWins.textContent = stats.wins;
+    elLosses.textContent = stats.losses;
   }
 
   /* ================= VÒNG LẶP CHÍNH =================
@@ -594,8 +601,10 @@
       if (!board || board.cells.size === 0) { setStatus('KHÔNG TÌM THẤY BÀN'); return; }
 
       var st = gameStatus(board);
-      if (st === 'won') { setStatus('THẮNG RỒI!'); updateStats(board); stop(); return; }
-      if (st === 'lost') { setStatus('THUA — DÍNH MÌN'); updateStats(board); stop(); return; }
+      if (st === 'won' || st === 'lost') { restartGame(st); updateStats(board); return; }
+
+      /* Đang chờ bàn mới sau khi thắng/thua: chưa bấm gì, chờ bàn reset xong. */
+      if (now() < restartCooldownUntil) { setStatus('VÁN MỚI...'); updateStats(board); return; }
 
       /* Watchdog: quá 15s không bấm được nước nào mà cũng không đang
          chờ xác minh -> kẹt ở trạng thái lạ, reset rồi thử lại. */
@@ -610,7 +619,6 @@
       if (pendingAction) {
         if (actionLanded(board, pendingAction)) {
           pendingAction = null; // bấm đã ăn, tính nước tiếp
-          consecErrors = 0;
         } else if (now() - pendingAction.dispatchedAt < VERIFY_WAIT_MS) {
           setStatus('ĐANG CHỜ BÀN...');
           updateStats(board);
@@ -640,14 +648,22 @@
       else if (a.open.length) { action = a.open[0]; kind = 'open'; }
       else if (a.bestGuess) { action = a.bestGuess; kind = 'guess'; }
       if (!action) {
-        /* Dự phòng cuối: còn ô đóng mà phân tích không ra nước đi thì
-           bấm 1 ô đóng bất kỳ (chọn ô mở được vùng to nhất) thay vì
-           dừng giữa chừng. Chỉ dừng khi thật sự hết ô đóng. */
+        /* KHÔNG BAO GIỜ HẾT NƯỚC ĐI: còn ô đóng là còn bấm. Phân tích
+           không ra nước thì bấm 1 ô đóng bất kỳ (chọn ô mở được vùng
+           to nhất). Nếu mọi ô đóng đều đang bị đánh dấu "lì" thì xóa
+           hết dấu lì rồi bấm tiếp — thà bấm lại ô lì còn hơn dừng. */
         var fallback = firstClickCell(board);
+        if (!fallback) { badCells.clear(); fallback = firstClickCell(board); }
         if (fallback) {
           action = fallback; kind = 'guess';
           a.bestProb = freshProb(board); // tỉ lệ đoán dự phòng, không phải 100%
-        } else { setStatus('HẾT NƯỚC ĐI'); updateStats(board); stop(); return; }
+        } else {
+          /* Không còn ô đóng nào mà gameStatus lại chưa báo thắng
+             (bàn đang đổi trạng thái) -> chờ tick sau, KHÔNG dừng. */
+          setStatus('ĐANG CHỜ BÀN...');
+          updateStats(board);
+          return;
+        }
       }
 
       var act = { x: action.x, y: action.y, kind: kind, attempts: 1, dispatchedAt: now() };
@@ -671,17 +687,36 @@
         elProb.textContent = pct + '%';
       }
       stats.moves++;
-      consecErrors = 0;
       pendingAction = act;
       updateStats(board);
     } catch (err) {
-      /* Lỗi lạ trong 1 tick thì KHÔNG dừng: hiện lỗi, xóa nước đang chờ
-         rồi thử lại tick sau. Chỉ dừng khi lỗi liên tục 10 tick. */
-      consecErrors++;
+      /* Lỗi lạ trong 1 tick thì KHÔNG BAO GIỜ DỪNG: hiện lỗi, xóa nước
+         đang chờ rồi thử lại tick sau. Lỗi bao nhiêu lần cũng không dừng. */
       pendingAction = null;
       setStatus('LỖI: ' + (err && err.message ? err.message : err) + ' (thử lại)');
-      if (consecErrors >= MAX_CONSEC_ERRORS) stop();
     }
+  }
+
+  /* Thắng/thua thì TỰ CHƠI VÁN MỚI, không dừng: bấm mặt cười để reset
+     bàn, quên hết trạng thái ván cũ, chờ 1s cho bàn mới hiện ra rồi chơi
+     tiếp. Chỉ có nút TẮT mới dừng được solver. */
+  function restartGame(st) {
+    var face = document.getElementById('top_area_face');
+    if (face) {
+      var r = face.getBoundingClientRect();
+      var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      ['mousedown', 'mouseup', 'click'].forEach(function (t) {
+        face.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, button: 0, clientX: cx, clientY: cy }));
+      });
+    }
+    stats.games++;
+    if (st === 'won') { stats.wins++; setStatus('THẮNG — VÁN MỚI...'); }
+    else { stats.losses++; setStatus('THUA — VÁN MỚI...'); }
+    pendingAction = null;
+    badCells.clear();
+    cachedTotalMines = null;
+    lastDispatchAt = 0;
+    restartCooldownUntil = now() + RESTART_COOLDOWN_MS;
   }
 
   function start() {
@@ -692,7 +727,9 @@
     badCells.clear(); // ván mới: quên các ô lì của ván cũ
     cachedTotalMines = null;
     lastDispatchAt = 0;
-    consecErrors = 0;
+    restartCooldownUntil = 0;
+    stats.moves = 0; stats.guesses = 0;
+    stats.games = 0; stats.wins = 0; stats.losses = 0;
     elOn.classList.add('ms-active');
     elOff.classList.remove('ms-active');
     setStatus('ĐANG QUÉT BÀN...');
@@ -700,18 +737,14 @@
     tick();
   }
 
-  /* Dừng: GIỮ NGUYÊN dòng trạng thái cuối (THẮNG/THUA/HẾT NƯỚC ĐI/LỖI/
-     Ô KHÔNG BẤM ĐƯỢC) để biết vì sao dừng — không ghi đè thành "ĐÃ TẮT". */
+  /* Dừng: CHỈ nút TẮT mới gọi được hàm này (mọi lệnh dừng tự động đã
+     bỏ hết ở v2.4), nên luôn hiện ĐÃ TẮT. */
   function stop() {
     running = false;
     if (window.__msSolverTimer) { clearInterval(window.__msSolverTimer); window.__msSolverTimer = null; }
     elOn.classList.remove('ms-active');
     elOff.classList.add('ms-active');
-    var s = elStatus.textContent || '';
-    var terminal = s.indexOf('THẮNG') === 0 || s.indexOf('THUA') === 0 ||
-      s.indexOf('HẾT') === 0 || s.indexOf('LỖI') === 0 ||
-      s.indexOf('KHÔNG BẤM ĐƯỢC') !== -1;
-    if (!terminal) setStatus('ĐÃ TẮT');
+    setStatus('ĐÃ TẮT');
   }
 
   elOn.addEventListener('click', start);
@@ -734,10 +767,11 @@
     gameStatus: gameStatus,
     start: start,
     stop: stop,
+    restartGame: restartGame,
     tick: tick,
     stats: stats
   };
 
-  console.log('%c[MINESWEEPER SOLVER v2.3] %cMenu đã hiện ở góc phải trên. Bấm BẬT để tự chơi.',
+  console.log('%c[MINESWEEPER SOLVER v2.4] %cMenu đã hiện ở góc phải trên. Bấm BẬT để tự chơi.',
     'color:#00ff41;font-weight:bold', 'color:#fff');
 })();
